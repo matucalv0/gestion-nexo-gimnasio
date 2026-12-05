@@ -1,6 +1,6 @@
 package com.nexo.gestion.services;
 
-import com.nexo.gestion.config.MembresiaConfig;
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.dto.*;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.*;
@@ -29,19 +29,21 @@ public class SocioService {
     private final PagoRepository pagoRepository;
     private final AsistenciaRepository asistenciaRepository;
     private final RutinaRepository rutinaRepository;
-    private final MembresiaConfig membresiaConfig;
+    private final ContratacionService contrataciones;
+    private final AtribucionAsistenciaService atribucion;
 
     public SocioService(AsistenciaRepository asistenciaRepository, PagoRepository pagoRepository,
             SocioRepository socioRepository, MembresiaRepository membresiaRepository,
             SocioMembresiaRepository socioMembresiaRepository, RutinaRepository rutinaRepository,
-            MembresiaConfig membresiaConfig) {
+            ContratacionService contrataciones, AtribucionAsistenciaService atribucion) {
         this.socioRepository = socioRepository;
         this.membresiaRepository = membresiaRepository;
         this.socioMembresiaRepository = socioMembresiaRepository;
         this.pagoRepository = pagoRepository;
         this.asistenciaRepository = asistenciaRepository;
         this.rutinaRepository = rutinaRepository;
-        this.membresiaConfig = membresiaConfig;
+        this.contrataciones = contrataciones;
+        this.atribucion = atribucion;
     }
 
     private AsistenciaSocioIdDTO convertirAAsistenciaSocioIdDTO(AsistenciaSocioId a) {
@@ -50,7 +52,53 @@ public class SocioService {
                 a.getFechaHora());
     }
 
-    private SocioDTO convertirASocioDTO(Socio socio, Rutina rutina, boolean isActivo) {
+    private record Vigencia(SocioMembresia actual, Integer dias, Integer diasContinuos, LocalDate finContinuo,
+                            LocalDate ultimoFinVencido, List<SocioMembresia> futuras) {}
+
+    private Vigencia vigencia(List<SocioMembresia> periodos, LocalDate hoy) {
+        var actuales = periodos.stream().filter(p -> p.getFechaInicio() != null && !p.getFechaInicio().isAfter(hoy))
+                .filter(p -> p.getFechaHasta() == null || !p.getFechaHasta().isBefore(hoy)).toList();
+        var actual = actuales.stream().max(Comparator.comparing(SocioMembresia::getFechaHasta,
+                Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(SocioMembresia::getFechaInicio)).orElse(null);
+        var futuras = periodos.stream().filter(p -> p.getFechaInicio() != null && p.getFechaInicio().isAfter(hoy)).toList();
+        var ultimoFinVencido = periodos.stream().map(SocioMembresia::getFechaHasta)
+                .filter(fin -> fin != null && fin.isBefore(hoy)).max(LocalDate::compareTo).orElse(null);
+        var resumen = CoberturaTemporal.resumir(hoy, periodos.stream()
+                .filter(p -> p.getFechaInicio() != null && p.getFechaHasta() != null
+                        && !p.getFechaHasta().isBefore(p.getFechaInicio()))
+                .map(p -> new CoberturaTemporal.Periodo(p.getFechaInicio(), p.getFechaHasta())).toList());
+        boolean sinFin = actual != null && actual.getFechaHasta() == null;
+        boolean continuidadSinFin = sinFin || resumen.finContinuo() != null && futuras.stream()
+                .anyMatch(p -> p.getFechaHasta() == null && !p.getFechaInicio().isAfter(resumen.finContinuo().plusDays(1)));
+        return new Vigencia(actual, sinFin ? null : Math.toIntExact(resumen.diasPeriodoActual()),
+                continuidadSinFin ? null : Math.toIntExact(resumen.diasContinuos()),
+                continuidadSinFin ? null : resumen.finContinuo(), ultimoFinVencido, futuras);
+    }
+
+    private Vigencia vigencia(String dni, LocalDate hoy) {
+        return vigencia(socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(List.of(dni)), hoy);
+    }
+
+    public List<SocioPorVencerDTO> sociosPorVencer(LocalDate hoy, LocalDate limite) {
+        var dnis = socioMembresiaRepository.candidatosPorVencer(hoy, limite);
+        if (dnis.isEmpty()) return List.of();
+        var porSocio = socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(dnis)
+                .stream().collect(Collectors.groupingBy(SocioMembresia::getSocio));
+        var resultado = new ArrayList<SocioPorVencerDTO>();
+        porSocio.forEach((socio, periodos) -> {
+            var cobertura = vigencia(periodos, hoy);
+            if (cobertura.finContinuo() != null && !cobertura.finContinuo().isAfter(limite)) {
+                var actual = cobertura.actual();
+                resultado.add(new SocioPorVencerDTO(socio.getDni(), socio.getNombre(), socio.getTelefono(),
+                        actual.nombrePlan(), actual.getFechaHasta(), cobertura.dias(),
+                        cobertura.diasContinuos(), cobertura.finContinuo()));
+            }
+        });
+        resultado.sort(Comparator.comparing(SocioPorVencerDTO::finCoberturaContinua).thenComparing(SocioPorVencerDTO::dni));
+        return resultado;
+    }
+
+    private SocioDTO convertirASocioDTO(Socio socio, Rutina rutina, Vigencia vigencia, LocalDate hoy) {
         RutinaDTO rutinaActiva = null;
         if (rutina != null) {
             rutinaActiva = new RutinaDTO(
@@ -66,40 +114,10 @@ public class SocioService {
                     null);
         }
 
-        SocioMembresia membresiaActual = socioMembresiaRepository.findActivaBySocio(socio.getDni()).orElse(null);
-        Integer diasRestantes = null;
-        Integer diasVencidos = null;
-        LocalDate fechaVencimientoMembresia = null;
-        LocalDate ultimaMembresiaVencimiento = null;
-        boolean tieneMembresiaVigente = false;
-        String nombreMembresia = null;
-
-        if (membresiaActual != null) {
-            tieneMembresiaVigente = true;
-            LocalDate ultimoVencimientoVigente = socioMembresiaRepository.findUltimoVencimientoVigente(socio.getDni());
-            fechaVencimientoMembresia = (ultimoVencimientoVigente != null) ? ultimoVencimientoVigente : membresiaActual.getFechaHasta();
-            if (fechaVencimientoMembresia != null) {
-                diasRestantes = Math.max(0, (int) java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), fechaVencimientoMembresia));
-            }
-            if (membresiaActual.getMembresia() != null) {
-                nombreMembresia = membresiaActual.getMembresia().getNombre();
-            }
-        } else {
-            ultimaMembresiaVencimiento = socioMembresiaRepository.findUltimoVencimientoGeneral(socio.getDni());
-            if (ultimaMembresiaVencimiento != null) {
-                if (ultimaMembresiaVencimiento.isBefore(LocalDate.now())) {
-                    diasVencidos = Math.max(0, (int) java.time.temporal.ChronoUnit.DAYS.between(ultimaMembresiaVencimiento, LocalDate.now()));
-                } else {
-                    // Si el vencimiento es hoy o a futuro pero no cubre hoy (membresía programada a futuro)
-                    tieneMembresiaVigente = false;
-                    fechaVencimientoMembresia = ultimaMembresiaVencimiento;
-                    List<SocioMembresia> membresias = socioMembresiaRepository.findBySocioDniOrderByFechaInicioAsc(socio.getDni());
-                    if (!membresias.isEmpty() && membresias.get(membresias.size() - 1).getMembresia() != null) {
-                        nombreMembresia = membresias.get(membresias.size() - 1).getMembresia().getNombre();
-                    }
-                }
-            }
-        }
+        SocioMembresia actual = vigencia.actual();
+        LocalDate ultimoFinVencido = actual == null ? vigencia.ultimoFinVencido() : null;
+        Integer diasVencidos = ultimoFinVencido == null || !vigencia.futuras().isEmpty() ? null
+                : Math.toIntExact(java.time.temporal.ChronoUnit.DAYS.between(ultimoFinVencido, hoy));
 
         return new SocioDTO(
                 socio.getDni(),
@@ -107,33 +125,42 @@ public class SocioService {
                 socio.getTelefono(),
                 socio.getEmail(),
                 socio.getFechaNacimiento(),
-                isActivo,
-                diasRestantes,
+                actual != null,
+                vigencia.dias(),
                 diasVencidos,
-                fechaVencimientoMembresia,
-                ultimaMembresiaVencimiento,
-                tieneMembresiaVigente,
-                nombreMembresia,
-                rutinaActiva);
+                actual == null ? null : actual.getFechaHasta(),
+                ultimoFinVencido,
+                actual != null,
+                actual == null ? null : actual.nombrePlan(),
+                rutinaActiva, vigencia.diasContinuos(), vigencia.finContinuo(),
+                vigencia.futuras().stream().map(p -> convertirASocioMembresiaDTO(p, hoy)).toList());
     }
 
     private SocioDTO convertirASocioDTO(Socio socio) {
         Rutina rutina = rutinaRepository.findFirstBySocioDniOrderByIdRutinaDesc(socio.getDni()).orElse(null);
-        boolean isActivo = socioMembresiaRepository.estaActivoHoy(socio.getDni());
-        return convertirASocioDTO(socio, rutina, isActivo);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        return convertirASocioDTO(socio, rutina, vigencia(socio.getDni(), hoy), hoy);
     }
 
-    private SocioMembresiaDTO convertirASocioMembresiaDTO(SocioMembresia socioMembresia) {
+    private SocioMembresiaDTO convertirASocioMembresiaDTO(SocioMembresia socioMembresia, LocalDate hoy) {
         Integer idMembresia = socioMembresia.getMembresia() != null ? socioMembresia.getMembresia().getIdMembresia() : null;
-        String nombreMembresia = socioMembresia.getMembresia() != null ? socioMembresia.getMembresia().getNombre() : null;
+        var estado = SocioMembresiaDTO.EstadoCobertura.VIGENTE;
+        if (!socioMembresia.isActivo()) estado = SocioMembresiaDTO.EstadoCobertura.DESACTIVADA;
+        else if (socioMembresia.getFechaInicio().isAfter(hoy)) estado = SocioMembresiaDTO.EstadoCobertura.FUTURA;
+        else if (socioMembresia.getFechaHasta() != null && socioMembresia.getFechaHasta().isBefore(hoy)) {
+            estado = SocioMembresiaDTO.EstadoCobertura.VENCIDA;
+        }
         return new SocioMembresiaDTO(
                 socioMembresia.getIdSm(),
                 socioMembresia.getFechaInicio(),
                 socioMembresia.getFechaHasta(),
                 socioMembresia.getPrecio(),
                 idMembresia,
-                nombreMembresia,
-                socioMembresia.isActivo());
+                socioMembresia.nombrePlan(),
+                socioMembresia.isActivo(),
+                socioMembresia.getInicioContratado(), socioMembresia.getFinContratado(),
+                socioMembresia.getDuracionContratada(), socioMembresia.getTipoContratado(),
+                socioMembresia.getCupoSemanalContratado(), socioMembresia.getModalidadInicio(), estado);
     }
 
     private MembresiaDTO convertirAMembresiaDTO(Membresia membresia) {
@@ -163,7 +190,7 @@ public class SocioService {
                     .getMembresia()
                     .getIdMembresia();
             tipo = "Membresía";
-            nombre = detallePago.getSocioMembresia().getMembresia().getNombre();
+            nombre = detallePago.getSocioMembresia().nombrePlan();
         }
 
         return new DetallePagoDTO(
@@ -214,29 +241,32 @@ public class SocioService {
         Socio socio = new Socio(socioDTO.getDni(), socioDTO.getNombre(), socioDTO.getTelefono(), socioDTO.getEmail(),
                 socioDTO.getFechaNacimiento());
         Socio guardado = socioRepository.save(socio);
-        return convertirASocioDTO(guardado, null, false);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        return convertirASocioDTO(guardado, null, vigencia(List.of(), hoy), hoy);
     }
 
     @Transactional
     public SocioDTO bajaSocio(String dni) {
-        Socio socio = socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException("socio con DNI " + dni));
+        Socio socio = bloquearSocio(dni);
         socio.setActivo(false);
-        // También dar de baja todas las membresías vigentes/futuras para que dinámicamente quede inactivo
+        LocalDate hoy = CoberturaTemporal.hoy();
+        var afectados = new ArrayList<CoberturaTemporal.Periodo>();
         List<SocioMembresia> membresias = socioMembresiaRepository.findBySocioDniOrderByFechaInicioAsc(dni);
         for (SocioMembresia sm : membresias) {
-            if (sm.isActivo() && (sm.getFechaHasta() == null || !sm.getFechaHasta().isBefore(LocalDate.now()))) {
+            if (sm.isActivo() && (sm.getFechaHasta() == null || !sm.getFechaHasta().isBefore(hoy))) {
                 sm.setActivo(false);
-                socioMembresiaRepository.save(sm);
+                afectados.add(new CoberturaTemporal.Periodo(sm.getFechaInicio(),
+                        sm.getFechaHasta() == null ? LocalDate.MAX : sm.getFechaHasta()));
             }
         }
-        Socio guardado = socioRepository.save(socio);
-        return convertirASocioDTO(guardado, null, false);
+        atribucion.reevaluar(dni, afectados);
+        return convertirASocioDTO(socio);
     }
 
     @Transactional
     public SocioDTO patchSocio(String dni, SocioPatchDTO socioPatch) {
         String dniActual = dni;
-        Socio socio = socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException("socio con DNI " + dni));
+        Socio socio = bloquearSocio(dni);
 
         String dniNuevo = socioPatch.getNuevoDni();
         if (dniNuevo != null && !dniNuevo.isBlank() && !dniNuevo.equals(dniActual)) {
@@ -283,48 +313,54 @@ public class SocioService {
 
     public List<SocioDTO> buscarSocios() {
         List<Socio> socios = socioRepository.findAll();
-        return mapearSociosADTOConRutinas(socios);
+        return mapearSociosADTOConRutinas(socios, CoberturaTemporal.hoy());
     }
 
-    private List<SocioDTO> mapearSociosADTOConRutinas(List<Socio> socios) {
+    private List<SocioDTO> mapearSociosADTOConRutinas(List<Socio> socios, LocalDate hoy) {
         if (socios.isEmpty()) return new ArrayList<>();
 
         List<String> dnis = socios.stream().map(Socio::getDni).toList();
         Map<String, Rutina> rutinasMap = rutinaRepository.findLatestBySocioDnis(dnis).stream()
                 .collect(Collectors.toMap(r -> r.getSocio().getDni(), r -> r));
 
-        List<String> dnisActivos = socioMembresiaRepository.findDnisActivosHoy(dnis);
-        Set<String> activosSet = new HashSet<>(dnisActivos);
+        var periodos = socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(dnis)
+                .stream().collect(Collectors.groupingBy(p -> p.getSocio().getDni()));
 
         return socios.stream()
-                .map(s -> convertirASocioDTO(s, rutinasMap.get(s.getDni()), activosSet.contains(s.getDni())))
+                .map(s -> convertirASocioDTO(s, rutinasMap.get(s.getDni()),
+                        vigencia(periodos.getOrDefault(s.getDni(), List.of()), hoy), hoy))
                 .collect(Collectors.toList());
     }
 
     @Transactional
     public SocioMembresiaDTO asignarMembresia(String dni, Integer idMembresia) {
+        long identidad = socioRepository.bloquearIdentidadCobertura(dni)
+                .orElseThrow(() -> new ObjetoNoEncontradoException(dni));
         Socio socio = socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
 
         Membresia membresia = membresiaRepository.findById(idMembresia)
                 .orElseThrow(() -> new ObjetoNoEncontradoException(String.valueOf(idMembresia)));
 
-        SocioMembresia socioMembresia = new SocioMembresia(socio, membresia);
-
-        socio.agregarMembresia(socioMembresia);
-        membresia.agregarSocio(socioMembresia);
-
-        SocioMembresia guardada = socioMembresiaRepository.save(socioMembresia);
-
-        return convertirASocioMembresiaDTO(guardada);
+        var hoy = CoberturaTemporal.hoy();
+        var comando = new PagoCreateDTO(EstadoPago.PAGADO, dni, null, null,
+                List.of(new DetallePagoCreateDTO(1, null, null, null, idMembresia)));
+        var propuesta = contrataciones.preparar(comando, identidad, membresia, hoy);
+        // La asignación directa no dispone de confirmación ni de pago para auditar cambios de terceros.
+        contrataciones.confirmar(propuesta, null);
+        var guardada = contrataciones.aplicar(propuesta, socio, null);
+        atribucion.reevaluar(dni, contrataciones.rangosAfectados(propuesta));
+        socio.setActivo(socioMembresiaRepository.estaActivoEnFecha(dni, hoy));
+        return convertirASocioMembresiaDTO(guardada, hoy);
     }
 
     public List<SocioMembresiaDTO> buscarMembresiasPorSocio(String dni) {
         if (!socioRepository.existsById(dni)) {
             throw new ObjetoNoEncontradoException(dni);
         }
+        LocalDate hoy = CoberturaTemporal.hoy();
         return socioMembresiaRepository.findBySocioDniOrderByFechaInicioAsc(dni)
                 .stream()
-                .map(this::convertirASocioMembresiaDTO)
+                .map(p -> convertirASocioMembresiaDTO(p, hoy))
                 .toList();
     }
 
@@ -346,38 +382,21 @@ public class SocioService {
 
     @Transactional
     public AsistenciaSocioIdDTO registrarAsistencia(String dni) {
-        Socio socio = socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
+        Socio socio = bloquearSocio(dni);
+        var instante = java.time.Instant.now();
+        var hoy = CoberturaTemporal.fechaComercial(instante);
+        if (asistenciaRepository.existeEnFecha(dni, hoy)) throw new AsistenciaDiariaException();
+        var asistencia = new Asistencia(socio, false);
+        asistencia.getIdAsistencia().setFechaHora(LocalDateTime.ofInstant(instante, java.time.ZoneId.systemDefault())
+                .truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+        var guardada = guardarAsistencia(asistencia);
+        atribucion.reevaluar(dni, List.of(new CoberturaTemporal.Periodo(hoy, hoy)));
+        return guardada;
+    }
 
-        // Verificar si ya asistió hoy (aplica para todos los casos)
-        if (asistenciaRepository.socioVinoHoy(socio.getDni())) {
-            throw new AsistenciaDiariaException();
-        }
-
-        int periodoGracia = membresiaConfig.getPeriodoGracia();
-        boolean tieneMembresiasActiva = socioMembresiaRepository.estaActivoHoy(dni);
-        boolean estaEnGracia = socioMembresiaRepository.estaEnPeriodoGracia(dni, periodoGracia);
-
-        // Si no tiene membresía activa y no está en período de gracia
-        if (!tieneMembresiasActiva && !estaEnGracia) {
-            // Registrar como pendiente
-            Asistencia nuevaAsistencia = new Asistencia(socio, false);
-            return guardarAsistencia(nuevaAsistencia);
-        }
-
-        // Si está en período de gracia (membresía vencida pero dentro del período)
-        if (!tieneMembresiasActiva && estaEnGracia) {
-            // Registrar como pendiente (período de gracia = asistencia válida pero sin consumir de membresía nueva)
-            Asistencia nuevaAsistencia = new Asistencia(socio, false);
-            return guardarAsistencia(nuevaAsistencia);
-        }
-
-        // Si tiene membresía activa pero no tiene asistencias disponibles
-        if (tieneMembresiasActiva && asistenciasDisponibles(dni) == 0) {
-            throw new SocioSinAsistenciasDisponiblesException();
-        }
-
-        Asistencia nuevaAsistencia = new Asistencia(socio, true);
-        return guardarAsistencia(nuevaAsistencia);
+    private Socio bloquearSocio(String dni) {
+        socioRepository.bloquearIdentidadCobertura(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
+        return socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
     }
 
     /**
@@ -415,60 +434,40 @@ public class SocioService {
         }
     }
 
-    private SocioMembresia membresiaVigente(Socio socio) {
-        LocalDate hoy = LocalDate.now();
-
-        SocioMembresia socioMembresia = socioMembresiaRepository
-                .findActivaBySocio(socio.getDni())
-                .orElseThrow(MembresiaVencidaException::new);
-
-        if (!socioMembresia.cubre(hoy)) {
-            throw new MembresiaVencidaException();
-        }
-
-        return socioMembresia;
-    }
-
     public List<SocioDTO> buscarSocios(String dniOrNombre) {
         String q = "%" + dniOrNombre.trim().toLowerCase() + "%";
         List<Socio> socios = socioRepository.buscarPorNombreODni(q);
-        return mapearSociosADTOConRutinas(socios);
+        return mapearSociosADTOConRutinas(socios, CoberturaTemporal.hoy());
     }
 
     public int asistenciasDisponibles(String dni) {
-        Socio socio = socioRepository.findById(dni)
-                .orElseThrow(() -> new ObjetoNoEncontradoException(dni));
-
-        SocioMembresia membresiaActual = membresiaVigente(socio);
-
-        int asistenciasPorSemana = Optional.ofNullable(membresiaActual.getMembresia().getAsistenciasPorSemana())
-                .orElse(0);
-        
-        if (asistenciasPorSemana == 0) {
-            return Integer.MAX_VALUE; // Ilimitadas
+        if (!socioRepository.existsById(dni)) throw new ObjetoNoEncontradoException(dni);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        var actuales = socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(List.of(dni))
+                .stream().filter(p -> p.cubre(hoy)).toList();
+        if (actuales.isEmpty()) throw new MembresiaVencidaException();
+        long disponibles = 0;
+        for (var contrato : actuales) {
+            long cupo = AtribucionAsistenciaService.cupo(contrato);
+            if (cupo == Long.MAX_VALUE) return Integer.MAX_VALUE;
+            if (cupo > 0) {
+                long consumidas = asistenciaRepository.countByContratoIdSm(contrato.getIdSm());
+                disponibles = Math.min(Integer.MAX_VALUE, disponibles + Math.max(cupo - consumidas, 0));
+            }
         }
-
-        int duracionDias = Optional.ofNullable(membresiaActual.getMembresia().getDuracionDias()).orElse(0);
-
-        long diasAsistidos = Optional.ofNullable(
-                socioRepository.diasAsistidos(membresiaActual.getIdSm(), socio.getDni())).orElse(0L);
-
-        int cantidadAsistenciasMes = (int) Math.ceil(asistenciasPorSemana * (duracionDias / 7.0));
-
-        return Math.toIntExact(Math.max(cantidadAsistenciasMes - diasAsistidos, 0));
+        return (int) disponibles;
     }
 
     public MembresiaVigenteDTO membresiaVigenteSocio(String dni) {
         Socio socio = socioRepository.findById(dni)
                 .orElseThrow(() -> new ObjetoNoEncontradoException("No existe ningun socio con el dni " + dni));
 
-        SocioMembresia suscripcionActiva = membresiaVigente(socio);
-
-        LocalDate ultimoVencimiento = socioMembresiaRepository.findUltimoVencimientoVigente(dni);
-        LocalDate fechaVencimiento = (ultimoVencimiento != null) ? ultimoVencimiento : suscripcionActiva.getFechaHasta();
-
-        return new MembresiaVigenteDTO(suscripcionActiva.getMembresia().getNombre(),
-                suscripcionActiva.getMembresia().getTipoMembresia(), fechaVencimiento);
+        Vigencia cobertura = vigencia(socio.getDni(), CoberturaTemporal.hoy());
+        SocioMembresia actual = Optional.ofNullable(cobertura.actual()).orElseThrow(MembresiaVencidaException::new);
+        TipoMembresia tipo = actual.getDuracionContratada() != null ? actual.getTipoContratado()
+                : actual.getMembresia() == null ? null : actual.getMembresia().getTipoMembresia();
+        return new MembresiaVigenteDTO(actual.nombrePlan(), tipo, actual.getFechaHasta(),
+                cobertura.dias(), cobertura.diasContinuos(), cobertura.finContinuo());
 
     }
 
@@ -480,16 +479,8 @@ public class SocioService {
         Socio socio = socioRepository.findById(dni)
                 .orElseThrow(() -> new ObjetoNoEncontradoException("No existe ningun socio con el dni " + dni));
 
-        SocioMembresia suscripcionActiva = membresiaVigente(socio);
-
-        LocalDate ultimoVencimiento = socioMembresiaRepository.findUltimoVencimientoVigente(dni);
-        LocalDate fechaVencimiento = (ultimoVencimiento != null) ? ultimoVencimiento : suscripcionActiva.getFechaHasta();
-
-        if (fechaVencimiento == null) {
-            return 9999;
-        }
-
-        return Math.max(0, (int) java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), fechaVencimiento));
+        Integer dias = vigencia(socio.getDni(), CoberturaTemporal.hoy()).dias();
+        return dias == null ? 9999 : dias;
     }
 
     public Boolean socioActivoMes(String dni) {
@@ -531,10 +522,11 @@ public class SocioService {
             q = null;
         }
 
+        LocalDate hoy = CoberturaTemporal.hoy();
         org.springframework.data.domain.Page<Socio> pageResult = socioRepository.buscarSociosPaginados(q, activo,
-                org.springframework.data.domain.PageRequest.of(page, size));
+                org.springframework.data.domain.PageRequest.of(page, size), hoy);
 
-        List<SocioDTO> dtos = mapearSociosADTOConRutinas(pageResult.getContent());
+        List<SocioDTO> dtos = mapearSociosADTOConRutinas(pageResult.getContent(), hoy);
 
         return new PageResponseDTO<>(
                 dtos,
@@ -571,11 +563,16 @@ public class SocioService {
         }
 
         int offset = page * size;
-        List<Object[]> rows = socioRepository.buscarSociosExtendidos(q, activo, size, offset);
-        Long total = socioRepository.contarSociosExtendidos(q, activo);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        List<Object[]> rows = socioRepository.buscarSociosExtendidos(q, activo, size, offset, hoy);
+        Long total = socioRepository.contarSociosExtendidos(q, activo, hoy);
         if (total == null) total = 0L;
 
         List<SocioListadoDTO> content = new ArrayList<>();
+        Map<String, List<SocioMembresia>> periodos = rows.isEmpty() ? Map.of()
+                : socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(
+                        rows.stream().map(row -> (String) row[0]).toList())
+                        .stream().collect(Collectors.groupingBy(p -> p.getSocio().getDni()));
         for (Object[] row : rows) {
             try {
                 String dni = (String) row[0];
@@ -592,37 +589,25 @@ public class SocioService {
                     }
                 }
 
-                String nombreMembresia = (String) row[5];
-                
-                LocalDate fechaVencimiento = null;
-                if (row[6] != null) {
-                    if (row[6] instanceof java.sql.Date) {
-                        fechaVencimiento = ((java.sql.Date) row[6]).toLocalDate();
-                    } else if (row[6] instanceof java.time.LocalDate) {
-                        fechaVencimiento = (java.time.LocalDate) row[6];
-                    }
-                }
-
-                Integer diasRestantes = null;
-                if (row[7] != null) {
-                    diasRestantes = ((Number) row[7]).intValue();
-                }
+                Vigencia cobertura = vigencia(periodos.getOrDefault(dni, List.of()), hoy);
+                SocioMembresia actual = cobertura.actual();
+                Integer diasVencidos = actual == null && cobertura.futuras().isEmpty() && cobertura.ultimoFinVencido() != null
+                        ? Math.toIntExact(java.time.temporal.ChronoUnit.DAYS.between(cobertura.ultimoFinVencido(), hoy))
+                        : null;
 
                 LocalDateTime ultimaAsistencia = null;
-                if (row[10] != null) {
-                    if (row[10] instanceof java.sql.Timestamp) {
-                        ultimaAsistencia = ((java.sql.Timestamp) row[10]).toLocalDateTime();
-                    } else if (row[10] instanceof java.time.LocalDateTime) {
-                        ultimaAsistencia = (java.time.LocalDateTime) row[10];
+                if (row[5] != null) {
+                    if (row[5] instanceof java.sql.Timestamp) {
+                        ultimaAsistencia = ((java.sql.Timestamp) row[5]).toLocalDateTime();
+                    } else if (row[5] instanceof java.time.LocalDateTime) {
+                        ultimaAsistencia = (java.time.LocalDateTime) row[5];
                     }
                 }
 
                 Integer diasSinAsistir = null;
                 if (ultimaAsistencia != null) {
-                    diasSinAsistir = (int) java.time.temporal.ChronoUnit.DAYS.between(ultimaAsistencia.toLocalDate(), LocalDate.now());
+                    diasSinAsistir = (int) java.time.temporal.ChronoUnit.DAYS.between(ultimaAsistencia.toLocalDate(), hoy);
                 }
-
-                Boolean isActivo = fechaVencimiento != null && !fechaVencimiento.isBefore(LocalDate.now());
 
                 content.add(new SocioListadoDTO(
                         dni,
@@ -630,12 +615,14 @@ public class SocioService {
                         telefono,
                         email,
                         fechaNacimiento,
-                        isActivo,
-                        nombreMembresia,
-                        fechaVencimiento,
-                        diasRestantes,
+                        actual != null,
+                        actual == null ? null : actual.nombrePlan(),
+                        actual == null ? null : actual.getFechaHasta(),
+                        cobertura.dias(),
                         ultimaAsistencia,
-                        diasSinAsistir
+                        diasSinAsistir, cobertura.diasContinuos(), cobertura.finContinuo(),
+                        cobertura.futuras().stream().map(p -> convertirASocioMembresiaDTO(p, hoy)).toList(),
+                        diasVencidos
                 ));
             } catch (Exception e) {
                 System.err.println("Error mapping row: " + java.util.Arrays.toString(row));
@@ -659,34 +646,42 @@ public class SocioService {
         } else {
             q = null;
         }
-        long totalActivos = socioRepository.contarSociosActivosFiltrado(q);
-        long totalVencidos = socioRepository.contarSociosVencidosFiltrado(q);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        long totalActivos = socioRepository.contarSociosActivosFiltrado(q, hoy);
+        long totalVencidos = socioRepository.contarSociosVencidosFiltrado(q, hoy);
         long totalSinMembresia = socioRepository.contarSociosSinMembresiafiltrado(q);
+        long totalFuturos = socioRepository.contarSociosExtendidos(q, "FUTUROS", hoy);
+        long totalTodos = socioRepository.contarSociosTodosFiltrado(q);
 
         List<Socio> socios;
         long totalElements;
 
         if (activo == null || activo.isBlank() || "TODOS".equalsIgnoreCase(activo) || "ALL".equalsIgnoreCase(activo)) {
             socios = socioRepository.buscarSociosTodos(q, size, page * size);
-            totalElements = socioRepository.contarSociosTodosFiltrado(q);
+            totalElements = totalTodos;
         } else if ("ACTIVOS".equalsIgnoreCase(activo) || "ACTIVO".equalsIgnoreCase(activo) || "TRUE".equalsIgnoreCase(activo)) {
-            socios = socioRepository.buscarSociosActivosNative(q, size, page * size);
+            socios = socioRepository.buscarSociosActivosNative(q, size, page * size, hoy);
             totalElements = totalActivos;
         } else if ("VENCIDOS".equalsIgnoreCase(activo) || "VENCIDO".equalsIgnoreCase(activo) || "INACTIVOS".equalsIgnoreCase(activo) || "INACTIVO".equalsIgnoreCase(activo) || "FALSE".equalsIgnoreCase(activo)) {
-            socios = socioRepository.buscarSociosVencidosNative(q, size, page * size);
+            socios = socioRepository.buscarSociosVencidosNative(q, size, page * size, hoy);
             totalElements = totalVencidos;
+        } else if ("FUTUROS".equalsIgnoreCase(activo)) {
+            var pageable = org.springframework.data.domain.PageRequest.of(page, size);
+            socios = socioRepository.buscarSociosPaginados(q, "FUTUROS", pageable, hoy).getContent();
+            totalElements = totalFuturos;
         } else if ("SIN_MEMBRESIA".equalsIgnoreCase(activo) || "SIN_MEMBRESIAS".equalsIgnoreCase(activo) || "SIN-MEMBRESIA".equalsIgnoreCase(activo) || "SINMEMBRESIA".equalsIgnoreCase(activo)) {
             socios = socioRepository.buscarSociosSinMembresiaNative(q, size, page * size);
             totalElements = totalSinMembresia;
         } else {
             socios = socioRepository.buscarSociosTodos(q, size, page * size);
-            totalElements = socioRepository.contarSociosTodosFiltrado(q);
+            totalElements = totalTodos;
         }
 
-        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios);
+        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios, hoy);
         
         int totalPages = (int) Math.ceil((double) totalElements / size);
-        return new SociosCategorizadosDTO(totalActivos, totalVencidos, totalSinMembresia, dtos, page, size, totalElements, totalPages);
+        return new SociosCategorizadosDTO(totalActivos, totalVencidos, totalSinMembresia,
+                dtos, page, size, totalElements, totalPages, totalTodos, totalFuturos);
     }
 
     public PageResponseDTO<SocioDTO> buscarSociosActivos(String q, int page, int size) {
@@ -695,9 +690,10 @@ public class SocioService {
         } else {
             q = null;
         }
-        List<Socio> socios = socioRepository.buscarSociosActivosNative(q, size, page * size);
-        long total = socioRepository.contarSociosActivosFiltrado(q);
-        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        List<Socio> socios = socioRepository.buscarSociosActivosNative(q, size, page * size, hoy);
+        long total = socioRepository.contarSociosActivosFiltrado(q, hoy);
+        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios, hoy);
         int totalPages = (int) Math.ceil((double) total / size);
         return new PageResponseDTO<>(dtos, page, size, total, totalPages);
     }
@@ -708,9 +704,10 @@ public class SocioService {
         } else {
             q = null;
         }
-        List<Socio> socios = socioRepository.buscarSociosVencidosNative(q, size, page * size);
-        long total = socioRepository.contarSociosVencidosFiltrado(q);
-        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        List<Socio> socios = socioRepository.buscarSociosVencidosNative(q, size, page * size, hoy);
+        long total = socioRepository.contarSociosVencidosFiltrado(q, hoy);
+        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios, hoy);
         int totalPages = (int) Math.ceil((double) total / size);
         return new PageResponseDTO<>(dtos, page, size, total, totalPages);
     }
@@ -723,16 +720,19 @@ public class SocioService {
         }
         List<Socio> socios = socioRepository.buscarSociosSinMembresiaNative(q, size, page * size);
         long total = socioRepository.contarSociosSinMembresiafiltrado(q);
-        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios);
+        List<SocioDTO> dtos = mapearSociosADTOConRutinas(socios, CoberturaTemporal.hoy());
         int totalPages = (int) Math.ceil((double) total / size);
         return new PageResponseDTO<>(dtos, page, size, total, totalPages);
     }
 
     public SociosEstadisticasDTO buscarSociosEstadisticas() {
+        LocalDate hoy = CoberturaTemporal.hoy();
         return new SociosEstadisticasDTO(
-                socioRepository.contarSociosExtendidos(null, "ACTIVOS"),
-                socioRepository.contarSociosExtendidos(null, "VENCIDOS"),
-                socioRepository.contarSociosExtendidos(null, "SIN_MEMBRESIA")
+                socioRepository.contarSociosExtendidos(null, "ACTIVOS", hoy),
+                socioRepository.contarSociosExtendidos(null, "VENCIDOS", hoy),
+                socioRepository.contarSociosExtendidos(null, "SIN_MEMBRESIA", hoy),
+                socioRepository.count(),
+                socioRepository.contarSociosExtendidos(null, "FUTUROS", hoy)
         );
     }
 
@@ -742,7 +742,8 @@ public class SocioService {
         }
 
         LocalDate ultimoVencimientoGeneral = socioMembresiaRepository.findUltimoVencimientoGeneral(dni);
-        LocalDate ultimoVencimientoVigente = socioMembresiaRepository.findUltimoVencimientoVigente(dni);
+        LocalDate hoy = CoberturaTemporal.hoy();
+        Vigencia cobertura = vigencia(dni, hoy);
 
         // Asistencias pendientes del último mes (30 días)
         Integer pendientesCount = asistenciaRepository.asistenciasPendientesUltimoMes(dni);
@@ -752,14 +753,15 @@ public class SocioService {
         }
 
         String fechaPrimeraPendienteStr = primeraAsistenciaPendiente != null
-                ? primeraAsistenciaPendiente.atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+                ? CoberturaTemporal.fechaComercial(primeraAsistenciaPendiente).toString()
                 : null;
 
         return new UltimoVencimientoDTO(
                 ultimoVencimientoGeneral,
-                ultimoVencimientoVigente != null,
+                cobertura.actual() != null,
                 pendientesCount != null ? pendientesCount : 0,
-                fechaPrimeraPendienteStr
+                fechaPrimeraPendienteStr, cobertura.dias(), cobertura.diasContinuos(), cobertura.finContinuo(),
+                cobertura.futuras().stream().map(p -> convertirASocioMembresiaDTO(p, hoy)).toList()
         );
     }
 }

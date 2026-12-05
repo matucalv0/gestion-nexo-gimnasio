@@ -56,6 +56,17 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
     """, nativeQuery = true)
     boolean socioVinoHoy(@Param("dni") String dni);
 
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM asistencia WHERE dni=:dni AND fecha_arg(fecha_hora)=:fecha)", nativeQuery = true)
+    boolean existeEnFecha(String dni, LocalDate fecha);
+
+    @Query("""
+            SELECT a, cast(function('fecha_arg', a.idAsistencia.fechaHora) as LocalDate)
+            FROM Asistencia a WHERE a.idAsistencia.dniSocio = :dni ORDER BY a.idAsistencia.fechaHora
+            """)
+    List<Object[]> asistenciasConFechaComercial(String dni);
+
+    long countByContratoIdSm(Integer idSm);
+
     @Query(value = """
             SELECT COUNT(*) FROM ASISTENCIA A\s
             WHERE A.DNI = :dni AND

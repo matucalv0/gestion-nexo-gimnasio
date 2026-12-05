@@ -2,6 +2,7 @@ package com.nexo.gestion.dto;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record SocioListadoDTO(
     String dni,
@@ -16,6 +17,10 @@ public record SocioListadoDTO(
     Integer diasRestantes,
     // Última asistencia
     LocalDateTime ultimaAsistencia,
-    Integer diasSinAsistir
+    Integer diasSinAsistir,
+    Integer diasCoberturaContinua,
+    LocalDate finCoberturaContinua,
+    List<SocioMembresiaDTO> contratacionesFuturas,
+    Integer diasVencidos
 ) {}
 

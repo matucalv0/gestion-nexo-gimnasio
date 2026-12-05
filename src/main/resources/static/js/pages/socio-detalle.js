@@ -3,45 +3,30 @@ import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { formatDate, formatDateTime } from "../utils/date-utils.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
-import { beginFinancialIntent, completeFinancialIntent, offerPendingFinancialIntents } from "../utils/financial-intent.js";
+import { ajustarFechaPersonalizada, mensajeReversion, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura, textoParaAlerta, textoReversion } from "../utils/pago-cobertura.js";
 
 checkAuth();
 const API_URL = "/socios";
 
 // Estado global
-let socioActual = null;
 let membresiaActual = null;
 let membresiasDisponibles = [];
 let pagoAAnular = null;
 
 let cacheSocioFetch = null;
-let cacheMembresiaFetch = null;
 let cacheDni = null;
 
 function getSocioFetch(dni) {
   if (cacheDni !== dni) {
     cacheSocioFetch = null;
-    cacheMembresiaFetch = null;
     cacheDni = dni;
   }
   if (!cacheSocioFetch) cacheSocioFetch = authFetch(`${API_URL}/${dni}`);
   return cacheSocioFetch.then((res) => res.clone());
 }
 
-function getMembresiaFetch(dni) {
-  if (cacheDni !== dni) {
-    cacheSocioFetch = null;
-    cacheMembresiaFetch = null;
-    cacheDni = dni;
-  }
-  if (!cacheMembresiaFetch)
-    cacheMembresiaFetch = authFetch(`${API_URL}/${dni}/membresia-vigente`);
-  return cacheMembresiaFetch.then((res) => res.clone());
-}
-
 function invalidarCaches() {
   cacheSocioFetch = null;
-  cacheMembresiaFetch = null;
 }
 
 let _currentDni = null;
@@ -55,17 +40,9 @@ export async function init() {
     Alerta.error("Socio inválido");
     return;
   }
-  await offerPendingFinancialIntents(`renovacion.${dni}`, "/pagos", authFetch, Alerta);
-
-  // Cargar membresías disponibles y datos del socio en paralelo
-  await Promise.all([
-    cargarMembresiasDisponibles(),
-    cargarKPIs(dni),
-    cargarSocio(dni),
-    cargarMembresiaVigente(dni),
-    cargarRutinaActiva(dni),
-    cargarHistorialPagos(dni),
-  ]).catch((err) => console.error("Error en carga inicial de socio", err));
+  invalidarCaches();
+  await recuperarPagosPendientes(`renovacion.${dni}`, authFetch, Alerta, document.getElementById("impactoRenovacion"));
+  if (_currentDni !== dni) return;
 
   // Botones
   document
@@ -80,6 +57,13 @@ export async function init() {
   document
     .getElementById("btnRenovarMembresia")
     ?.addEventListener("click", () => renovarMembresia(dni));
+  document.getElementById("modalidadRenovacion")?.addEventListener("change", () => {
+    document.getElementById("impactoRenovacion").hidden = true;
+    sincronizarFechaRenovacion();
+  });
+  document.getElementById("fechaRenovacion")?.addEventListener("change", () => {
+    document.getElementById("impactoRenovacion").hidden = true;
+  });
 
   // Modal de anulación
   document
@@ -92,10 +76,18 @@ export async function init() {
     .getElementById("modalAnularPago")
     ?.querySelector(".modal-backdrop")
     ?.addEventListener("click", cerrarModalAnular);
+
+  await Promise.all([
+    cargarMembresiasDisponibles().then(() => cargarMembresiaVigente(dni)),
+    cargarKPIs(dni),
+    cargarSocio(dni),
+    cargarRutinaActiva(dni),
+    cargarHistorialPagos(dni),
+  ]).catch((err) => console.error("Error en carga inicial de socio", err));
 }
 
 export function destroy() {
-  // Cleanup
+  _currentDni = null;
 }
 
 async function cargarMembresiasDisponibles() {
@@ -114,20 +106,19 @@ async function renovarMembresia(dni) {
   }
 
   const btn = document.getElementById("btnRenovarMembresia");
-  const textoOriginal = btn.querySelector("#btnRenovarTexto").textContent;
+  if (btn.disabled) return;
+  const texto = btn.querySelector("#btnRenovarTexto");
+  const textoOriginal = texto.textContent;
+  const modalidadInicio = document.getElementById("modalidadRenovacion").value;
+  const fechaInicioMembresia = modalidadInicio === "PERSONALIZADA" ? document.getElementById("fechaRenovacion").value : null;
+  if (modalidadInicio === "PERSONALIZADA" && !fechaInicioMembresia) {
+    return Alerta.warning("Seleccioná una fecha de inicio personalizada.");
+  }
+  const membresia = membresiaActual;
 
   try {
     btn.disabled = true;
-    btn.querySelector("#btnRenovarTexto").textContent = "Procesando...";
-
-    // Buscar la membresía en el catálogo
-    const membresia = membresiasDisponibles.find(
-      (m) => m.nombre === membresiaActual.tipo,
-    );
-    if (!membresia) {
-      Alerta.error("No se encontró el plan en el catálogo");
-      return;
-    }
+    texto.textContent = "Procesando...";
 
     // Obtener primer empleado activo
     const resEmpleados = await authFetch("/empleados");
@@ -152,6 +143,8 @@ async function renovarMembresia(dni) {
       dniSocio: dni,
       idMedioPago: mediosPago[0].idMedioPago,
       dniEmpleado: empleadoActivo.dni,
+      modalidadInicio,
+      fechaInicioMembresia,
       detalles: [
         {
           idMembresia: membresia.idMembresia,
@@ -161,58 +154,51 @@ async function renovarMembresia(dni) {
       ],
     };
 
-    const slot = `renovacion.${dni}`;
-    const key = beginFinancialIntent(slot, pagoData);
-    if (!key) return;
-    pagoData.idempotencyKey = key;
-    const res = await authFetch("/pagos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pagoData),
+    const resultado = await registrarPagoConCobertura({
+      slot: `renovacion.${dni}`, comando: pagoData, transport: authFetch, alertas: Alerta,
+      panel: document.getElementById("impactoRenovacion"),
     });
-
-    if (!res.ok) {
-      const error = await res.json();
-      throw new Error(error.message || "Error al registrar el pago");
-    }
-
-    const resultado = await res.json();
-    completeFinancialIntent(slot, key);
+    if (!resultado) return;
     if (resultado.estado === "ANULADO" || resultado.estado === "ELIMINADO")
       Alerta.warning(`La operación ya existía y el pago está ${resultado.estado.toLowerCase()}.`);
-    else Alerta.success(
-      `✓ Membresía renovada: ${membresia.nombre} - $${membresia.precioSugerido}`,
-    );
-
-    // Recargar datos (sin reload en SPA)
-    invalidarCaches();
-    setTimeout(async () => {
-      await Promise.all([
-        cargarKPIs(_currentDni),
-        cargarMembresiaVigente(_currentDni),
-        cargarHistorialPagos(_currentDni),
-      ]);
-    }, 1500);
+    else Alerta.success("Renovación registrada.");
+    if (_currentDni === dni) await actualizarCoberturaYPagos(dni);
   } catch (err) {
     console.error("Error renovando membresía:", err);
-    Alerta.error(err.message || "Error al renovar la membresía");
+    Alerta.error("No se pudo preparar la renovación.");
   } finally {
     btn.disabled = false;
-    btn.querySelector("#btnRenovarTexto").textContent = textoOriginal;
+    if (texto.textContent === "Procesando...") texto.textContent = textoOriginal;
   }
+}
+
+function sincronizarFechaRenovacion() {
+  ajustarFechaPersonalizada(document.getElementById("modalidadRenovacion").value,
+    document.getElementById("fechaRenovacion"));
+}
+
+async function actualizarCoberturaYPagos(dni) {
+  invalidarCaches();
+  await Promise.all([cargarKPIs(dni), cargarMembresiaVigente(dni), cargarHistorialPagos(dni)]);
+}
+
+function textoDias(dias) {
+  if (dias == null) return "Sin fecha definida";
+  return `${dias} ${dias === 1 ? "día" : "días"}`;
 }
 
 async function cargarKPIs(dni) {
   try {
     const resSocio = await getSocioFetch(dni);
     const socio = await resSocio.json();
+    if (_currentDni !== dni) return;
 
-    const activo = socio.activo === true;
+    const activo = socio.tieneMembresiaVigente === true;
 
     // Actualizar KPI Estado
     const kpiEstadoCard = document.getElementById("kpiEstado");
     const estadoEl = kpiEstadoCard.querySelector("p:last-child");
-    estadoEl.textContent = activo ? "Activo" : "Inactivo";
+    estadoEl.textContent = activo ? "Vigente" : "Sin cobertura";
     estadoEl.className = `kpi-value ${activo ? "text-green-400" : "text-red-400"}`;
 
     // Actualizar Status Badge en Hero
@@ -223,203 +209,107 @@ async function cargarKPIs(dni) {
     } else {
       statusBadge.className = "status-badge status-badge-danger";
     }
-    statusText.textContent = activo ? "ACTIVO" : "INACTIVO";
+    statusText.textContent = activo ? "COBERTURA VIGENTE" : "SIN COBERTURA ACTUAL";
 
-    // Visitas de la semana
-    const resVisitas = await authFetch(
-      `/asistencias/estadisticas/semana-actual?q=${dni}`,
-    );
-    const visitas = await resVisitas.json();
-    document
-      .getElementById("kpiVisitas")
-      .querySelector("p:last-child").textContent = visitas ?? 0;
-
-    // Membresía y vencimiento
-    try {
-      const resMembresia = await getMembresiaFetch(dni);
-      if (resMembresia.status === 409) throw { status: 409 };
-      const m = await resMembresia.json();
-
-      document
-        .getElementById("kpiMembresia")
-        .querySelector("p:last-child").textContent = m.tipo;
-
-      const resVencimiento = await authFetch(
-        `${API_URL}/${dni}/dias-vencimiento`,
-      );
-      const dias = await resVencimiento.json();
-
-      // KPI Vencimiento
-      const kpiVencEl = document.getElementById("kpiVencimiento");
-      const kpiVencValue = kpiVencEl.querySelector("p:last-child");
-      kpiVencValue.textContent = dias + " días";
-      kpiVencEl.style.display = "block";
-
-      // Colorear según urgencia
-      if (dias <= 3) {
-        kpiVencValue.className = "text-2xl font-bold text-red-400";
-      } else if (dias <= 7) {
-        kpiVencValue.className = "text-2xl font-bold text-yellow-400";
+    document.getElementById("kpiMembresia").querySelector("p:last-child").textContent =
+      socio.nombreMembresia ?? "Sin plan vigente";
+    document.getElementById("diasCoberturaContinua").textContent = textoDias(socio.diasCoberturaContinua);
+    document.getElementById("finCoberturaContinua").textContent =
+      socio.finCoberturaContinua ? `Hasta el ${formatDate(socio.finCoberturaContinua)}` : "";
+    document.getElementById("expiryDate").textContent = formatDate(socio.fechaVencimientoMembresia);
+    document.getElementById("expiryDays").textContent = textoDias(socio.diasRestantes);
+    document.getElementById("expiryInfo").classList.remove("hidden");
+    const disponible = document.getElementById("cupoDisponible");
+    disponible.textContent = activo ? "Consultando…" : "Sin cobertura actual";
+    if (activo) {
+      const cupo = await authFetch(`${API_URL}/${dni}/asistencias-disponibles`);
+      if (cupo.ok) {
+        const { disponibles } = await cupo.json();
+        disponible.textContent = disponibles === 2147483647 ? "Ilimitadas" : String(disponibles);
       } else {
-        kpiVencValue.className = "text-2xl font-bold text-[var(--beige)]";
-      }
-
-      // Actualizar info de vencimiento en el hero
-      const expiryInfo = document.getElementById("expiryInfo");
-      const expiryDate = document.getElementById("expiryDate");
-      const expiryDays = document.getElementById("expiryDays");
-
-      expiryInfo.style.display = "block";
-      expiryDate.textContent = m.vencimiento || "--/--/----";
-      expiryDays.textContent = dias + " días";
-      if (dias <= 3) {
-        expiryDays.className = "text-xs text-red-400 font-medium";
-      } else if (dias <= 7) {
-        expiryDays.className = "text-xs text-yellow-400 font-medium";
-      } else {
-        expiryDays.className = "text-xs text-gray-400";
-      }
-    } catch (err) {
-      if (err.status === 409) {
-        document
-          .getElementById("kpiMembresia")
-          .querySelector("p:last-child").textContent = "Vencida";
-        document
-          .getElementById("kpiMembresia")
-          .querySelector("p:last-child").className =
-          "text-2xl font-black text-red-500 tracking-tight tabular-nums truncate";
-        document.getElementById("kpiVencimiento").style.display = "none";
-        document.getElementById("expiryInfo").style.display = "none";
-
-        // Actualizar status a vencido
-        const statusBadge = document.getElementById("statusBadge");
-        const statusDot = document.getElementById("statusDot");
-        const statusText = document.getElementById("statusText");
-
-        statusBadge.className =
-          "inline-flex items-center px-4 py-1.5 rounded-full text-sm font-bold bg-red-500/10 border border-red-500/20";
-        statusDot.className =
-          "w-2 h-2 rounded-full mr-2 bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]";
-        statusText.className = "text-red-400 tracking-wide";
-        statusText.textContent = "VENCIDO";
-      } else {
-        console.error("Error al cargar KPIs de membresía:", err);
+        disponible.textContent = "No se pudo consultar";
       }
     }
+
+    const resVisitas = await authFetch(`/asistencias/estadisticas/semana-actual?q=${dni}`);
+    const visitas = resVisitas.ok ? await resVisitas.json().catch(() => 0) : null;
+    if (_currentDni !== dni) return;
+    document.getElementById("kpiVisitas").querySelector("p:last-child").textContent = visitas ?? "—";
   } catch (err) {
     console.error("Error al cargar KPIs:", err);
   }
 }
 
 async function cargarMembresiaVigente(dni) {
+  if (_currentDni !== dni) return;
   const container = document.getElementById("membresiaContainer");
   const btnRenovar = document.getElementById("btnRenovarMembresia");
-  container.innerHTML = "";
-
+  const opciones = document.getElementById("opcionesRenovacion");
+  btnRenovar.classList.add("hidden");
+  opciones.hidden = true;
+  membresiaActual = null;
   try {
-    const res = await getMembresiaFetch(dni);
-    if (res.status === 409) throw { status: 409 };
-    const m = await res.json();
+    const [resSocio, resContratos] = await Promise.all([getSocioFetch(dni), authFetch(`${API_URL}/${dni}/membresias`)]);
+    if (!resSocio.ok || !resContratos.ok) throw new Error("No se pudieron consultar los contratos");
+    const [socio, contratos] = await Promise.all([resSocio.json(), resContratos.json()]);
+    if (_currentDni !== dni) return;
+    const proxima = socio.contratacionesFuturas?.[0];
+    document.getElementById("proximaCobertura").textContent = proxima
+      ? `Próxima contratación: ${proxima.nombreMembresia ?? "Plan"} desde el ${formatDate(proxima.fechaInicio)}`
+      : "Sin próximas contrataciones.";
 
-    // Guardar membresía actual para renovación
-    membresiaActual = m;
+    const vigentes = contratos.filter(c => c.estadoCobertura === "VIGENTE");
+    const futuras = contratos.filter(c => c.estadoCobertura === "FUTURA");
+    const historicas = contratos.filter(c => !vigentes.includes(c) && !futuras.includes(c)).reverse();
+    container.replaceChildren();
+    for (const contrato of [...vigentes, ...futuras, ...historicas]) renderMembresiaCard(container, contrato);
+    if (!contratos.length) container.textContent = "Sin contrataciones registradas.";
 
-    renderMembresiaCard(
-      container,
-      m.tipo,
-      m.tipoMembresia,
-      "Vigente",
-      m.vencimiento ? m.vencimiento : "-",
-    );
-
-    // Mostrar botón de renovar con el precio
-    const membresiaCatalogo = membresiasDisponibles.find(
-      (mem) => mem.nombre === m.tipo,
-    );
-    if (membresiaCatalogo && btnRenovar) {
+    const plan = vigentes.find(c => c.nombreMembresia === socio.nombreMembresia)
+      ?? vigentes[0] ?? proxima ?? historicas.find(c => c.estadoCobertura === "VENCIDA");
+    membresiaActual = membresiasDisponibles.find(m => m.idMembresia === plan?.idMembresia && m.activo !== false) ?? null;
+    if (membresiaActual) {
       btnRenovar.classList.remove("hidden");
+      opciones.hidden = false;
       btnRenovar.querySelector("#btnRenovarTexto").textContent =
-        `Renovar ${m.tipo} - $${membresiaCatalogo.precioSugerido}`;
+        `Renovar ${membresiaActual.nombre} - $${membresiaActual.precioSugerido}`;
+      document.getElementById("modalidadRenovacion").value = modalidadPredeterminada(socio);
+      document.getElementById("fechaRenovacion").value = "";
+      sincronizarFechaRenovacion();
     }
   } catch (err) {
-    if (err.status === 409) {
-      // Membresía vencida - intentar obtener la última para poder renovar
-      membresiaActual = null;
-      try {
-        const resHistorial = await authFetch(`${API_URL}/${dni}/membresias`);
-        const historial = await resHistorial.json();
-        if (historial && historial.length > 0) {
-          // Tomar la última membresía
-          const ultima = historial[historial.length - 1];
-          membresiaActual = { tipo: ultima.nombreMembresia };
-
-          const membresiaCatalogo = membresiasDisponibles.find(
-            (mem) => mem.nombre === ultima.nombreMembresia,
-          );
-          if (membresiaCatalogo && btnRenovar) {
-            btnRenovar.classList.remove("hidden");
-            btnRenovar.querySelector("#btnRenovarTexto").textContent =
-              `Renovar ${ultima.nombreMembresia} - $${membresiaCatalogo.precioSugerido}`;
-          }
-        }
-      } catch {}
-
-      container.innerHTML = `
-                <div class="col-span-full bg-red-500/10 border border-red-500/30 rounded-lg p-4 flex items-center lg:items-start gap-3">
-                    <svg class="w-6 h-6 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-                    </svg>
-                    <div>
-                        <p class="text-red-400 font-semibold">Membresía vencida</p>
-                        <p class="text-gray-400 text-sm mt-1">El socio no tiene una membresía activa. Renovar para habilitar el acceso.</p>
-                    </div>
-                </div>
-            `;
-    } else {
-      console.error("Error al cargar la membresía:", err);
-      Alerta.error("Error al cargar la membresía");
-    }
+    console.error("Error al consultar contratos:", err);
+    container.textContent = "No se pudieron cargar las contrataciones.";
   }
 }
 
-function renderMembresiaCard(container, nombre, tipo, estado, vencimiento) {
+function renderMembresiaCard(container, contrato) {
+  const estados = { VIGENTE: "Vigente", FUTURA: "Programada", VENCIDA: "Vencida", DESACTIVADA: "Desactivada" };
+  const congelado = contrato.duracionContratada != null;
+  const card = document.createElement("article");
+  card.className = "bg-[#111] border border-[#222] rounded-xl p-4 text-sm space-y-1";
+  card.dataset.contrato = contrato.idSm;
+  const titulo = document.createElement("h3");
+  titulo.className = "font-bold text-gray-100";
+  titulo.textContent = `${contrato.nombreMembresia || "Plan"} · ${estados[contrato.estadoCobertura] || "Estado sin informar"}`;
+  card.append(titulo);
   const campos = [
-    { label: "Plan Adquirido", valor: nombre || "—" },
-    { label: "Modalidad", valor: tipo || "—" },
-    { label: "Estado Actual", valor: estado },
-    { label: "Fecha Vencimiento", valor: vencimiento },
+    `Fechas efectivas: ${formatDate(contrato.fechaInicio)} a ${contrato.fechaHasta ? formatDate(contrato.fechaHasta) : "sin fin definido"}`,
+    contrato.precio != null ? `Precio del contrato: $${Number(contrato.precio).toLocaleString("es-AR")}` : "",
   ];
-
-  campos.forEach((c, index) => {
-    const card = document.createElement("div");
-    card.className =
-      "bg-[#111] border border-[#222] rounded-xl p-5 relative overflow-hidden group hover:border-[var(--orange)]/30 transition-colors";
-
-    // Efecto de brillo sutil en hover
-    const glow = document.createElement("div");
-    glow.className =
-      "absolute top-0 left-0 w-full h-full bg-gradient-to-br from-[var(--orange)]/[0.03] to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none";
-    card.appendChild(glow);
-
-    const content = document.createElement("div");
-    content.className = "relative z-10";
-    content.innerHTML = `
-            <p class="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">${c.label}</p>
-            <p class="text-lg font-black text-gray-200 tracking-tight">${c.valor}</p>
-        `;
-    card.appendChild(content);
-
-    // Animar entrada
-    card.style.opacity = "0";
-    card.style.transform = "translateY(10px)";
-    card.style.transition = `all 0.4s cubic-bezier(0.16, 1, 0.3, 1) ${index * 100}ms`;
-    container.appendChild(card);
-
-    requestAnimationFrame(() => {
-      card.style.opacity = "1";
-      card.style.transform = "translateY(0)";
-    });
-  });
+  if (congelado) {
+    campos.push(`Contratado: ${formatDate(contrato.inicioContratado)} a ${formatDate(contrato.finContratado)} (${textoDias(contrato.duracionContratada)})`);
+    campos.push(`Tipo: ${contrato.tipoContratado ?? "Sin informar"} · Cupo: ${contrato.cupoSemanalContratado ? `${contrato.cupoSemanalContratado} por semana (base del cupo total)` : "ilimitado"}`);
+  } else {
+    campos.push("Fechas originales y condiciones del plan no registradas.");
+  }
+  for (const texto of campos.filter(Boolean)) {
+    const linea = document.createElement("p");
+    linea.className = "text-gray-400";
+    linea.textContent = texto;
+    card.append(linea);
+  }
+  container.append(card);
 }
 
 async function cargarRutinaActiva(dni) {
@@ -503,7 +393,7 @@ async function cargarSocio(dni) {
     }
 
     const socio = await res.json();
-    socioActual = socio;
+    if (_currentDni !== dni) return;
 
     // Actualizar Hero Section
     const nombreCompleto = socio.nombre || "Sin nombre";
@@ -608,14 +498,12 @@ async function cargarHistorialPagos(dni) {
     tbody.innerHTML = pagos
       .map((pago) => {
         const fecha = formatDate(pago.fecha);
-        const detalles =
-          pago.detalles?.map((d) => `${d.nombre} x${d.cantidad}`).join(", ") ||
-          "-";
+        const detalles = textoParaAlerta(pago.detalles?.map((d) => `${d.nombre} x${d.cantidad}`).join(", ") || "-");
         const monto = `$${pago.monto?.toLocaleString("es-AR") || 0}`;
 
         // Estado con colores semánticos
         let dotColor = "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]";
-        if (pago.estado === "ANULADO")
+        if (pago.estado === "ANULADO" || pago.estado === "ELIMINADO")
           dotColor = "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]";
         else if (pago.estado === "PENDIENTE")
           dotColor = "bg-yellow-500 shadow-[0_0_8px_rgba(234,179,8,0.5)]";
@@ -637,6 +525,7 @@ async function cargarHistorialPagos(dni) {
                             <span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>
                             <span class="text-sm text-gray-400 font-medium group-hover:text-gray-300 transition-colors">${fecha}</span>
                         </div>
+                        <span class="text-xs text-gray-500">${textoParaAlerta(pago.estado ?? "Sin estado")}</span>
                     </td>
                     <td class="py-3 px-4 max-w-[120px] truncate text-sm text-gray-300 font-medium" title="${detalles}">${detalles}</td>
                     <td class="py-3 px-4 text-right">
@@ -657,7 +546,7 @@ async function cargarHistorialPagos(dni) {
       btn.addEventListener("click", () => {
         const idPago = btn.dataset.id;
         const monto = btn.dataset.monto;
-        abrirModalAnular(idPago, monto);
+        abrirModalAnular(idPago, monto, pagos.find(pago => String(pago.idPago) === idPago)?.detalles);
       });
     });
   } catch (err) {
@@ -674,13 +563,17 @@ async function cargarHistorialPagos(dni) {
   }
 }
 
-function abrirModalAnular(idPago, monto) {
+function abrirModalAnular(idPago, monto, detalles) {
   pagoAAnular = idPago;
   const modal = document.getElementById("modalAnularPago");
   const info = document.getElementById("modalPagoInfo");
 
   info.textContent = `Pago #${idPago} - Monto: $${Number(monto).toLocaleString("es-AR")}`;
+  document.getElementById("modalEfectosPago").textContent = textoReversion(detalles);
+  document.getElementById("modalConflictoPago").hidden = true;
+  document.getElementById("btnConfirmarAnular").disabled = false;
   modal.classList.remove("hidden");
+  document.getElementById("btnCancelarAnular").focus();
 }
 
 function cerrarModalAnular() {
@@ -692,10 +585,14 @@ async function confirmarAnularPago(dni) {
   if (!pagoAAnular) return;
 
   const btn = document.getElementById("btnConfirmarAnular");
+  if (btn.disabled) return;
+  const cancelar = document.getElementById("btnCancelarAnular");
   const textoOriginal = btn.textContent;
+  let bloqueado = false;
 
   try {
     btn.disabled = true;
+    cancelar.disabled = true;
     btn.textContent = "Anulando...";
 
     const res = await authFetch(`/pagos/${pagoAAnular}/anular`, {
@@ -704,22 +601,23 @@ async function confirmarAnularPago(dni) {
 
     if (!res.ok) {
       const error = await res.json().catch(() => ({}));
-      throw new Error(error.message || "Error al anular el pago");
+      const conflicto = document.getElementById("modalConflictoPago");
+      conflicto.textContent = mensajeReversion(error, "No se pudo anular el pago.");
+      conflicto.hidden = false;
+      bloqueado = res.status === 409;
+      return;
     }
 
     Alerta.success("Pago anulado correctamente");
     cerrarModalAnular();
 
-    // Recargar datos
-    invalidarCaches();
-    cargarHistorialPagos(dni);
-    cargarMembresiaVigente(dni);
-    cargarKPIs(dni);
+    await actualizarCoberturaYPagos(dni);
   } catch (err) {
     console.error("Error anulando pago:", err);
-    Alerta.error(err.message || "Error al anular el pago");
+    Alerta.error("No se pudo confirmar la anulación. Revisá el historial del pago.");
   } finally {
-    btn.disabled = false;
+    btn.disabled = bloqueado;
+    cancelar.disabled = false;
     btn.textContent = textoOriginal;
   }
 }

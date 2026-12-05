@@ -1,6 +1,7 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.CantidadCeroDetalle;
 import com.nexo.gestion.exceptions.MasDeUnaMembresiaEnDetalleException;
@@ -17,6 +18,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -30,7 +32,9 @@ public class PagoService {
     private final ProductoRepository productoRepository;
     private final SocioMembresiaRepository socioMembresiaRepository;
     private final MembresiaRepository membresiaRepository;
-    private final AsistenciaRepository asistenciaRepository;
+    private final ContratacionService contrataciones;
+    private final ReconstruccionCoberturaService reconstruccion;
+    private final AtribucionAsistenciaService atribucion;
     private final DescuentoRepository descuentoRepository;
 
     @PersistenceContext
@@ -45,7 +49,9 @@ public class PagoService {
             MedioPagoRepository medioPagoRepository,
             ProductoRepository productoRepository,
             SocioMembresiaRepository socioMembresiaRepository,
-            AsistenciaRepository asistenciaRepository,
+            ContratacionService contrataciones,
+            ReconstruccionCoberturaService reconstruccion,
+            AtribucionAsistenciaService atribucion,
             DescuentoRepository descuentoRepository) {
         this.pagoRepository = pagoRepository;
         this.socioRepository = socioRepository;
@@ -54,7 +60,9 @@ public class PagoService {
         this.productoRepository = productoRepository;
         this.socioMembresiaRepository = socioMembresiaRepository;
         this.membresiaRepository = membresiaRepository;
-        this.asistenciaRepository = asistenciaRepository;
+        this.contrataciones = contrataciones;
+        this.reconstruccion = reconstruccion;
+        this.atribucion = atribucion;
         this.descuentoRepository = descuentoRepository;
     }
 
@@ -74,7 +82,7 @@ public class PagoService {
                     .getMembresia()
                     .getIdMembresia();
             tipo = "Membresía";
-            nombre = detallePago.getSocioMembresia().getMembresia().getNombre();
+            nombre = detallePago.getSocioMembresia().nombrePlan();
         }
 
         return new DetallePagoDTO(
@@ -112,58 +120,36 @@ public class PagoService {
                 nombreSocio);
     }
 
-    private SocioMembresia renovarMembresia(Socio socio, Membresia membresia, LocalDate fechaInicioOverride) {
-
-        LocalDate ultimoVencimiento = socioMembresiaRepository.findUltimoVencimientoVigente(socio.getDni());
-
-        LocalDate inicio;
-
-        if (ultimoVencimiento != null) {
-            // Membresía vigente: encadenar desde el día siguiente al vencimiento
-            inicio = ultimoVencimiento.plusDays(1);
-        } else if (fechaInicioOverride != null) {
-            // Membresía vencida + operador eligió fecha manual
-            inicio = fechaInicioOverride;
-        } else {
-            // Sin override: lógica automática (asistencias pendientes o hoy)
-            inicio = LocalDate.now();
-
-            Integer asistenciasPendientesCount = asistenciaRepository.asistenciasPendientesSocio(socio.getDni());
-
-            if (asistenciasPendientesCount != null && asistenciasPendientesCount > 0) {
-                LocalDate limiteInferior = LocalDate.now().minusDays(membresia.getDuracionDias());
-
-                java.time.Instant fechaInstant = asistenciaRepository
-                        .fechaPrimeraAsistenciaPendienteDentroDeRango(socio.getDni(), limiteInferior);
-
-                if (fechaInstant != null) {
-                    inicio = fechaInstant.atZone(java.time.ZoneId.systemDefault()).toLocalDate();
-                }
+    private DetallePagoCreateDTO detalleMembresia(PagoCreateDTO dto) {
+        DetallePagoCreateDTO membresia = null;
+        for (var detalle : dto.getDetalles()) {
+            if (detalle.getIdMembresia() == null) continue;
+            if (detalle.getCantidad() == null || detalle.getCantidad() <= 0) throw new CantidadCeroDetalle();
+            if (detalle.getIdProducto() != null || !Integer.valueOf(1).equals(detalle.getCantidad())) {
+                throw new IllegalStateException("Cada contratación requiere un detalle de una sola membresía");
             }
+            if (membresia != null) throw new MasDeUnaMembresiaEnDetalleException();
+            membresia = detalle;
         }
+        return membresia;
+    }
 
-        LocalDate vencimiento = inicio.plusDays(membresia.getDuracionDias());
-
-        SocioMembresia nuevaSuscripcion = new SocioMembresia(socio, membresia, inicio, vencimiento);
-
-        SocioMembresia guardada = socioMembresiaRepository.save(nuevaSuscripcion);
-
-        // Validar asistencias pendientes que caen dentro del rango de la nueva
-        // membresía
-        List<Asistencia> pendientes = asistenciaRepository
-                .findPendientesEnRango(
-                        socio.getDni(),
-                        inicio.atStartOfDay(),
-                        vencimiento.atTime(java.time.LocalTime.MAX));
-
-        if (!pendientes.isEmpty()) {
-            for (Asistencia asistencia : pendientes) {
-                asistencia.setEstadoAsistencia(EstadoAsistencia.VALIDA);
-            }
-            asistenciaRepository.saveAll(pendientes);
+    private ContratacionService.Propuesta preparar(PagoCreateDTO dto, DetallePagoCreateDTO detalle,
+                                                   long identidad, LocalDate hoy) {
+        if (dto.getEstado() != EstadoPago.PAGADO) {
+            throw new IllegalStateException("No se puede registrar un pago pendiente para una membresía.");
         }
+        var plan = membresiaRepository.findById(detalle.getIdMembresia())
+                .orElseThrow(() -> new ObjetoNoEncontradoException("membresía"));
+        return contrataciones.preparar(dto, identidad, plan, hoy);
+    }
 
-        return guardada;
+    public ImpactoCoberturaDTO previsualizarCobertura(PagoCreateDTO dto) {
+        var detalle = detalleMembresia(dto);
+        if (detalle == null) throw new IllegalStateException("Se requiere un detalle de membresía");
+        long identidad = socioRepository.identidadCobertura(dto.getDniSocio())
+                .orElseThrow(() -> new ObjetoNoEncontradoException("socio"));
+        return preparar(dto, detalle, identidad, CoberturaTemporal.hoy()).impacto();
     }
 
     @Transactional
@@ -173,12 +159,15 @@ public class PagoService {
         String actor = null;
         if (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank()) {
             actor = FinancialCommandIdentity.actor();
-            fingerprint = FinancialCommandIdentity.payment(dto);
             FinancialCommandIdentity.lock(entityManager, "pago", dto.getIdempotencyKey().trim());
             var pagoExistente = pagoRepository.findByIdempotencyKey(dto.getIdempotencyKey().trim());
             if (pagoExistente.isPresent()) {
-                FinancialCommandIdentity.verify(fingerprint, pagoExistente.get().getCommandFingerprint(),
-                        actor, pagoExistente.get().getCommandActor());
+                var existente = pagoExistente.get();
+                boolean comandoExtendido = dto.getModalidadInicio() != null || dto.getConfirmacionImpacto() != null;
+                boolean versionDos = existente.getCommandFingerprint() != null && existente.getCommandFingerprint().startsWith("v2:");
+                fingerprint = comandoExtendido || versionDos
+                        ? FinancialCommandIdentity.paymentV2(dto) : FinancialCommandIdentity.payment(dto);
+                FinancialCommandIdentity.verify(fingerprint, existente.getCommandFingerprint(), actor, existente.getCommandActor());
                 return convertirAPagoDTO(pagoExistente.get());
             }
         }
@@ -187,6 +176,26 @@ public class PagoService {
             throw new IllegalStateException("Estado no válido. Solo PAGADO o PENDIENTE.");
         }
 
+        var detalleContrato = detalleMembresia(dto);
+        ContratacionService.Propuesta propuesta = null;
+        LocalDate hoy;
+        if (detalleContrato != null) {
+            // Primero advisory lock de intención (si hay clave), luego fila del socio,
+            // antes de leer cobertura o tocar pagos y productos.
+            long identidad = socioRepository.bloquearIdentidadCobertura(dto.getDniSocio())
+                    .orElseThrow(() -> new ObjetoNoEncontradoException("Se requiere socio para membresía"));
+            hoy = CoberturaTemporal.hoy();
+            propuesta = preparar(dto, detalleContrato, identidad, hoy);
+            contrataciones.confirmar(propuesta, dto.getConfirmacionImpacto());
+        } else {
+            hoy = CoberturaTemporal.hoy();
+            if (dto.getModalidadInicio() != null || dto.getConfirmacionImpacto() != null) {
+                throw new IllegalStateException("La modalidad y la confirmación requieren una membresía");
+            }
+        }
+        if (actor != null) {
+            fingerprint = propuesta == null ? FinancialCommandIdentity.payment(dto) : FinancialCommandIdentity.paymentV2(dto);
+        }
         Socio socio = dto.getDniSocio() != null ? socioRepository.findById(dto.getDniSocio())
                 .orElseThrow(() -> new ObjetoNoEncontradoException("socio")) : null;
 
@@ -197,6 +206,7 @@ public class PagoService {
                 .orElseThrow(() -> new ObjetoNoEncontradoException("medio de pago"));
 
         Pago pago = new Pago(dto.getEstado(), socio, medioPago, empleado);
+        if (propuesta != null) pago.setFecha(hoy);
         pago.setCommandFingerprint(fingerprint);
         pago.setCommandActor(actor);
         if (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank()) {
@@ -208,7 +218,7 @@ public class PagoService {
         BigDecimal montoBaseParaDescuento = BigDecimal.ZERO;
 
         int numeroLinea = 1;
-        List<Producto> productosAActualizar = new ArrayList<>();
+        var productos = bloquearProductos(dto.getDetalles().stream().map(DetallePagoCreateDTO::getIdProducto).toList());
 
         for (DetallePagoCreateDTO dDTO : dto.getDetalles()) {
             if (dDTO.getCantidad() <= 0)
@@ -222,34 +232,21 @@ public class PagoService {
             BigDecimal precioRealUnitario;
 
             if (dDTO.getIdProducto() != null) {
-                Producto p = productoRepository.findById(dDTO.getIdProducto())
-                        .orElseThrow(() -> new ObjetoNoEncontradoException("producto " + dDTO.getIdProducto()));
+                Producto p = productos.get(dDTO.getIdProducto());
 
                 precioRealUnitario = p.getPrecioSugerido();
 
                 detalle.setProducto(p);
                 p.restarStock(dDTO.getCantidad());
-                productosAActualizar.add(p);
             }
 
             else if (dDTO.getIdMembresia() != null) {
-                if (socio == null)
-                    throw new ObjetoNoEncontradoException("Se requiere socio para membresía");
-
-                Membresia m = membresiaRepository.findById(dDTO.getIdMembresia())
-                        .orElseThrow(() -> new ObjetoNoEncontradoException("membresía " + dDTO.getIdMembresia()));
-
-                precioRealUnitario = m.getPrecioSugerido();
+                precioRealUnitario = propuesta.plan().getPrecioSugerido();
 
                 BigDecimal subtotalMembresia = precioRealUnitario.multiply(BigDecimal.valueOf(dDTO.getCantidad()));
                 montoBaseParaDescuento = montoBaseParaDescuento.add(subtotalMembresia);
 
-                if (pago.getEstado() == EstadoPago.PAGADO) {
-                    SocioMembresia nuevaSuscripcion = renovarMembresia(socio, m, dto.getFechaInicioMembresia());
-                    detalle.setSocioMembresia(nuevaSuscripcion);
-                } else {
-                    throw new IllegalStateException("No se puede registrar un pago pendiente para una membresía.");
-                }
+                detalle.setSocioMembresia(contrataciones.aplicar(propuesta, socio, pago.getIdPago()));
             } else {
                 throw new IllegalStateException("El detalle debe tener producto o membresía");
             }
@@ -284,15 +281,12 @@ public class PagoService {
             throw new MasDeUnaMembresiaEnDetalleException();
         }
 
-        if (!productosAActualizar.isEmpty()) {
-            productoRepository.saveAll(productosAActualizar);
-        }
-
         pago.setMonto(montoFinal);
         pagoRepository.save(pago);
 
-        if (socio != null) {
-            boolean estaActivo = socioMembresiaRepository.estaActivoHoy(socio.getDni());
+        if (propuesta != null) {
+            atribucion.reevaluar(socio.getDni(), contrataciones.rangosAfectados(propuesta));
+            boolean estaActivo = socioMembresiaRepository.estaActivoEnFecha(socio.getDni(), hoy);
             socio.setActivo(estaActivo);
             socioRepository.save(socio);
         }
@@ -347,24 +341,20 @@ public class PagoService {
 
     @Transactional
     public void anularPago(Integer id) {
-        Pago pago = pagoRepository.findById(id)
-                .orElseThrow(() -> new ObjetoNoEncontradoException("pago indicado"));
-
-        if (pago.getEstado() == EstadoPago.ANULADO) {
-            throw new IllegalStateException("El pago ya está anulado");
-        }
-        if (pago.getEstado() == EstadoPago.ELIMINADO) {
-            throw new IllegalStateException("El pago ya está eliminado");
-        }
-
-        pago.setEstado(EstadoPago.ANULADO);
-        revertirEfectosDePago(pago);
-        pagoRepository.save(pago);
+        revertirPago(id, EstadoPago.ANULADO);
     }
 
     @Transactional
     public void eliminarPago(Integer id) {
-        Pago pago = pagoRepository.findById(id)
+        revertirPago(id, EstadoPago.ELIMINADO);
+    }
+
+    private void revertirPago(int id, EstadoPago destino) {
+        // El pago solo se lee con bloqueo después de identificar y bloquear al socio.
+        var dniBloqueado = pagoRepository.identidadSocioDelPago(id).map(identidad ->
+                socioRepository.bloquearSocioPorIdentidad(identidad)
+                        .orElseThrow(() -> new IllegalStateException("El socio del pago ya no existe")));
+        Pago pago = pagoRepository.bloquearPago(id)
                 .orElseThrow(() -> new ObjetoNoEncontradoException("pago indicado"));
 
         if (pago.getEstado() == EstadoPago.ELIMINADO) {
@@ -374,34 +364,55 @@ public class PagoService {
             throw new IllegalStateException("El pago ya está anulado");
         }
 
-        pago.setEstado(EstadoPago.ELIMINADO);
-        revertirEfectosDePago(pago);
-        pagoRepository.save(pago);
-    }
+        var vinculados = pago.getDetalles().stream().map(DetallePago::getSocioMembresia)
+                .filter(java.util.Objects::nonNull).toList();
+        if (vinculados.size() > 1 || !vinculados.isEmpty()
+                && dniBloqueado.filter(vinculados.get(0).getSocio().getDni()::equals).isEmpty()) {
+            throw new IllegalStateException("El pago tiene una vinculación contractual ambigua");
+        }
+        SocioMembresia cobertura = vinculados.isEmpty() ? null : vinculados.get(0);
+        if (cobertura != null && pagoRepository.existeOtroPagoNoTerminal(cobertura.getIdSm(), id)) {
+            throw new IllegalStateException("No se puede revertir el pago: otro pago no anulado ni eliminado está vinculado a la misma contratación.");
+        }
+        LocalDate hoy = CoberturaTemporal.hoy();
+        var movimientos = cobertura == null ? List.<ReconstruccionCoberturaService.Movimiento>of()
+                : reconstruccion.preparar(cobertura, id, hoy);
+        var productos = bloquearProductos(pagoRepository.productosDelPago(id));
 
-    private void revertirEfectosDePago(Pago pago) {
+        pago.setEstado(destino);
         for (DetallePago detalle : pago.getDetalles()) {
-            if (detalle.getSocioMembresia() != null) {
-                SocioMembresia sm = detalle.getSocioMembresia();
-                sm.setActivo(false);
-                socioMembresiaRepository.save(sm);
-            }
-
             if (detalle.getProducto() != null && detalle.getCantidad() != null) {
-                Producto producto = detalle.getProducto();
+                Producto producto = productos.get(detalle.getProducto().getIdProducto());
                 producto.setStock(producto.getStock() + detalle.getCantidad());
-                productoRepository.save(producto);
             }
         }
-
-        if (pago.getSocio() != null) {
+        if (cobertura != null && cobertura.isActivo()) {
+            var rangos = new ArrayList<CoberturaTemporal.Periodo>();
+            rangos.add(new CoberturaTemporal.Periodo(cobertura.getFechaInicio(), cobertura.getFechaHasta()));
+            for (var movimiento : movimientos) {
+                rangos.add(new CoberturaTemporal.Periodo(movimiento.contrato().getFechaInicio(),
+                        movimiento.contrato().getFechaHasta()));
+                rangos.add(movimiento.destino());
+            }
+            cobertura.setActivo(false);
+            reconstruccion.aplicar(id, movimientos);
             Socio socio = pago.getSocio();
-            boolean sigueActivo = socioMembresiaRepository.estaActivoHoy(socio.getDni());
+            atribucion.reevaluar(socio.getDni(), rangos);
+            boolean sigueActivo = socioMembresiaRepository.estaActivoEnFecha(socio.getDni(), hoy);
             socio.setActivo(sigueActivo);
-            socioRepository.save(socio);
         }
     }
 
+    private Map<Integer, Producto> bloquearProductos(List<Integer> ids) {
+        var solicitados = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (solicitados.isEmpty()) return Map.of();
+        var productos = productoRepository.bloquearPorIdOrdenado(solicitados).stream()
+                .collect(Collectors.toMap(Producto::getIdProducto, producto -> producto));
+        for (Integer id : solicitados) {
+            if (!productos.containsKey(id)) throw new ObjetoNoEncontradoException("producto " + id);
+        }
+        return productos;
+    }
     public List<PagoPorFechaDTO> recaudadoPorDia() {
         return pagoRepository.totalPagosPorFecha();
     }

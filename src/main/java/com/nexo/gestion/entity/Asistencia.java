@@ -18,6 +18,10 @@ public class Asistencia {
     @Column(name = "estado_asistencia")
     private EstadoAsistencia estadoAsistencia;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "id_sm")
+    private SocioMembresia contrato;
+
     public Asistencia(){}
 
     public Asistencia(Socio socio, boolean valida){
@@ -36,6 +40,15 @@ public class Asistencia {
 
     public void setEstadoAsistencia(EstadoAsistencia estadoAsistencia) {
         this.estadoAsistencia = estadoAsistencia;
+    }
+
+    public SocioMembresia getContrato() {
+        return contrato;
+    }
+
+    public void atribuir(SocioMembresia contrato) {
+        this.contrato = contrato;
+        this.estadoAsistencia = contrato == null ? EstadoAsistencia.PENDIENTE : EstadoAsistencia.VALIDA;
     }
 
     public AsistenciaSocioId getIdAsistencia() {

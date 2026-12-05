@@ -1,0 +1,214 @@
+package com.nexo.gestion.testguard;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nexo.gestion.domain.CoberturaTemporal;
+import com.nexo.gestion.dto.DetallePagoCreateDTO;
+import com.nexo.gestion.dto.PagoCreateDTO;
+import com.nexo.gestion.entity.EstadoPago;
+import com.nexo.gestion.entity.Rol;
+import com.nexo.gestion.entity.Usuario;
+import com.nexo.gestion.repository.UsuarioRepository;
+import com.nexo.gestion.security.JwtService;
+import com.nexo.gestion.services.PagoService;
+import jakarta.servlet.http.Cookie;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import javax.sql.DataSource;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+
+class MembresiasFrontendTest {
+    private static final String A = "93000001";
+    private static final String B = "93000002";
+    private static final String C = "93000003";
+    private static final String D = "93000004";
+
+    @Test
+    void navegadorUsaLosFlujosRealesSobrePostgresProtegido() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            sandbox.initializeMarker();
+            var ds = sandbox.dataSource();
+            assertEquals(12, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
+                    .baselineOnMigrate(true).baselineVersion("0").load().migrate().migrationsExecuted);
+            LocalDate hoy = CoberturaTemporal.hoy();
+            sembrar(ds, hoy);
+            try (var context = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
+                var pagos = context.getBean(PagoService.class);
+                alta(pagos, A);
+                int duplicado = alta(pagos, A);
+                int legitimo = alta(pagos, A);
+                for (int i = 0; i < 3; i++) alta(pagos, C);
+                var admin = new Usuario("review-n14");
+                admin.setRol(Rol.ADMIN);
+                admin.setPassword("synthetic");
+                context.getBean(UsuarioRepository.class).save(admin);
+                var principal = context.getBean(UserDetailsService.class).loadUserByUsername("review-n14");
+                var jwt = context.getBean(JwtService.class).generarToken(principal);
+                var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+                navegador(mvc, jwt, pagos, Map.of("hoy", hoy.toString(), "fechaC", hoy.plusDays(5).toString(),
+                        "duplicado", duplicado));
+                verificar(ds, hoy, duplicado, legitimo);
+            }
+        }
+    }
+
+    private static void sembrar(DataSource ds, LocalDate hoy) throws Exception {
+        try (var c = ds.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("INSERT INTO puesto(id_puesto,nombre) VALUES (9301,'synthetic')");
+            s.executeUpdate("""
+                    INSERT INTO empleado(dni,nombre,telefono,email,fecha_nacimiento,id_puesto,activo)
+                    VALUES ('93999999','synthetic','93999999','employee14@example.invalid','2000-01-01',9301,true)
+                    """);
+            s.executeUpdate("INSERT INTO medio_pago(id_mediopago,nombre) VALUES (9301,'synthetic')");
+            s.executeUpdate("""
+                    INSERT INTO membresia(id_membresia,nombre,duracion_dias,precio_sugerido,activo,tipo_membresia,asistencias_por_semana)
+                    VALUES (9301,'Plan experimental',30,200,true,'FUNCIONAL',2),
+                           (9302,'Plan de un día',1,200,true,'FUNCIONAL',NULL)
+                    """);
+            for (String dni : List.of(A, B, C, D)) {
+                s.executeUpdate("INSERT INTO socio(dni,nombre,telefono,email,fecha_nacimiento,activo) VALUES ('"
+                        + dni + "','Socio de prueba','" + dni + "','" + dni + "@example.invalid','2000-01-01',false)");
+            }
+            try (var q = c.prepareStatement("""
+                    INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES ('93000004',9302,?,?,200,true)
+                    """)) {
+                q.setObject(1, hoy);
+                q.setObject(2, hoy);
+                q.executeUpdate();
+            }
+            try (var q = c.prepareStatement("""
+                    INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES ('93000002',9301,?,?,125,true)
+                    """)) {
+                q.setObject(1, hoy.plusDays(5));
+                q.setObject(2, hoy.plusDays(12));
+                q.executeUpdate();
+            }
+            try (var q = c.prepareStatement("""
+                    INSERT INTO asistencia(dni,fecha_hora,estado_asistencia)
+                    VALUES ('93000002', cast(? as date) + interval '15 hours','PENDIENTE')
+                    """)) {
+                q.setObject(1, hoy);
+                q.executeUpdate();
+            }
+        }
+    }
+
+    private static int alta(PagoService pagos, String dni) {
+        return pagos.crearPago(new PagoCreateDTO(EstadoPago.PAGADO, dni, 9301, "93999999",
+                List.of(new DetallePagoCreateDTO(1, null, null, null, 9301)))).idPago();
+    }
+
+    private static void navegador(MockMvc mvc, String jwt, PagoService pagos, Map<String, ?> fixture) throws Exception {
+        var mapper = new ObjectMapper();
+        String argumentos = java.util.Base64.getUrlEncoder().encodeToString(mapper.writeValueAsBytes(fixture));
+        var process = new ProcessBuilder("node", "src/test/js/membresias-browser.mjs", argumentos)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try (var input = process.inputReader(StandardCharsets.UTF_8);
+             var output = process.outputWriter(StandardCharsets.UTF_8)) {
+            for (String line; (line = input.readLine()) != null; ) {
+                var call = mapper.readTree(line);
+                if (call.has("done")) {
+                    assertEquals(0, process.waitFor());
+                    return;
+                }
+                Map<String, ?> respuesta;
+                if (call.has("competidor")) {
+                    alta(pagos, C);
+                    respuesta = Map.of("status", 200, "body", "");
+                } else {
+                    String method = call.get("method").asText();
+                    URI uri = URI.create(call.get("path").asText());
+                    assertFalse(uri.isAbsolute());
+                    assertNull(uri.getAuthority());
+                    String path = uri.getPath();
+                    boolean permitido = switch (method) {
+                        case "GET" -> path.matches("/(membresias|productos|empleados|mediosdepago|descuentos/activos|dashboard|asistencias|socios|actuator/health)")
+                                || path.matches("/(finanzas|asistencias/estadisticas|pagos/\\d+)(/[a-z-]+)*")
+                                || path.matches("/socios/(9300000[1234](/[a-z-]+)?|inactivos|search)");
+                        case "POST" -> path.equals("/pagos") || path.equals("/pagos/vista-previa-cobertura");
+                        case "DELETE" -> path.equals("/pagos/" + fixture.get("duplicado"));
+                        case "PATCH" -> path.matches("/pagos/\\d+/anular");
+                        default -> false;
+                    };
+                    assertTrue(permitido, method + " " + uri);
+                    var req = request(HttpMethod.valueOf(method), uri).cookie(new Cookie("jwt", jwt));
+                    if (call.has("body")) {
+                        String body = call.get("body").asText();
+                        assertTrue(List.of(A, B, C, D).contains(mapper.readTree(body).path("dniSocio").asText()));
+                        req.contentType("application/json").content(body);
+                    }
+                    var res = mvc.perform(req).andReturn().getResponse();
+                    respuesta = Map.of("status", res.getStatus(), "body", res.getContentAsString(StandardCharsets.UTF_8));
+                }
+                output.write(mapper.writeValueAsString(respuesta));
+                output.newLine();
+                output.flush();
+            }
+            fail("El navegador no completó los escenarios; salida=" + process.waitFor());
+        } finally {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+        }
+    }
+
+    private static void verificar(DataSource ds, LocalDate hoy, int duplicado, int legitimo) throws Exception {
+        try (var c = ds.getConnection(); var s = c.createStatement()) {
+            try (var r = s.executeQuery("""
+                    SELECT p.estado,sm.fecha_inicio,sm.inicio_contratado FROM pago p JOIN detalle_pago d USING(id_pago)
+                    JOIN socio_membresia sm USING(id_sm) WHERE p.id_pago=
+                    """ + legitimo)) {
+                assertTrue(r.next());
+                assertEquals("PAGADO", r.getString(1));
+                assertEquals(hoy.plusDays(30), r.getObject(2, LocalDate.class));
+                assertEquals(hoy.plusDays(60), r.getObject(3, LocalDate.class));
+            }
+            try (var r = s.executeQuery("SELECT estado FROM pago WHERE id_pago=" + duplicado)) {
+                assertTrue(r.next());
+                assertEquals("ELIMINADO", r.getString(1));
+            }
+            try (var r = s.executeQuery("""
+                    SELECT (SELECT count(*) FROM pago WHERE dni_socio='93000002' AND command_fingerprint LIKE 'v2:%'),
+                           (SELECT count(*) FROM pago WHERE dni_socio='93000003' AND estado='PAGADO'),
+                           (SELECT count(*) FROM asistencia WHERE dni='93000002' AND estado_asistencia='VALIDA' AND id_sm IS NOT NULL)
+                    """)) {
+                assertTrue(r.next());
+                assertEquals(2, r.getInt(1));
+                assertEquals(5, r.getInt(2));
+                assertEquals(1, r.getInt(3));
+            }
+            try (var r = s.executeQuery("""
+                    SELECT count(*), count(DISTINCT d.id_sm), count(DISTINCT p.idempotency_key)
+                    FROM pago p JOIN detalle_pago d USING(id_pago)
+                    WHERE p.dni_socio='93000004' AND p.estado='PAGADO'
+                    """)) {
+                assertTrue(r.next());
+                assertEquals(2, r.getInt(1));
+                assertEquals(2, r.getInt(2));
+                assertEquals(2, r.getInt(3));
+            }
+            try (var r = s.executeQuery("""
+                    SELECT fecha_inicio,fecha_hasta FROM socio_membresia
+                    WHERE dni_socio='93000003' AND modalidad_inicio='PERSONALIZADA'
+                    """)) {
+                assertTrue(r.next());
+                assertEquals(hoy.plusDays(5), r.getObject(1, LocalDate.class));
+                assertEquals(hoy.plusDays(34), r.getObject(2, LocalDate.class));
+                assertFalse(r.next());
+            }
+        }
+    }
+}

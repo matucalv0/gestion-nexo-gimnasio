@@ -105,6 +105,12 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(ex.getReason()));
     }
 
+    @ExceptionHandler(ConfirmacionCoberturaException.class)
+    public ResponseEntity<?> manejarConfirmacionCobertura(ConfirmacionCoberturaException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(java.util.Map.of("message", ex.getMessage(), "impacto", ex.impacto()));
+    }
+
 
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> manejarViolacionIntegridad(

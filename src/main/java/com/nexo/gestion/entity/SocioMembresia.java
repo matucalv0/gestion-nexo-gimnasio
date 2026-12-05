@@ -1,6 +1,7 @@
 package com.nexo.gestion.entity;
 
 import jakarta.persistence.*;
+import com.nexo.gestion.dto.ModalidadInicio;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -18,6 +19,24 @@ public class SocioMembresia {
     private boolean activo;
     @Column(precision = 10, scale = 2)
     private BigDecimal precio;
+    @Version
+    private Long version;
+    @Column(updatable = false)
+    private LocalDate inicioContratado;
+    @Column(updatable = false)
+    private LocalDate finContratado;
+    @Column(updatable = false)
+    private Integer duracionContratada;
+    @Column(updatable = false)
+    private String nombrePlanContratado;
+    @Enumerated(EnumType.STRING)
+    @Column(updatable = false)
+    private TipoMembresia tipoContratado;
+    @Column(updatable = false)
+    private Integer cupoSemanalContratado;
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20, updatable = false)
+    private ModalidadInicio modalidadInicio;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "dni_socio")
@@ -44,6 +63,30 @@ public class SocioMembresia {
         this.fechaInicio = inicio;
         this.fechaHasta = vencimiento;
         this.activo = true;
+    }
+
+    public SocioMembresia(Socio socio, Membresia plan, LocalDate inicio, LocalDate fin, ModalidadInicio modalidad) {
+        this(socio, plan, inicio, fin);
+        inicioContratado = inicio;
+        finContratado = fin;
+        duracionContratada = plan.getDuracionDias();
+        nombrePlanContratado = plan.getNombre();
+        tipoContratado = plan.getTipoMembresia();
+        cupoSemanalContratado = plan.getAsistenciasPorSemana();
+        modalidadInicio = modalidad;
+    }
+
+    public LocalDate getInicioContratado() { return inicioContratado; }
+    public LocalDate getFinContratado() { return finContratado; }
+    public Integer getDuracionContratada() { return duracionContratada; }
+    public String getNombrePlanContratado() { return nombrePlanContratado; }
+    public TipoMembresia getTipoContratado() { return tipoContratado; }
+    public Integer getCupoSemanalContratado() { return cupoSemanalContratado; }
+    public ModalidadInicio getModalidadInicio() { return modalidadInicio; }
+    public Long getVersion() { return version; }
+
+    public String nombrePlan() {
+        return duracionContratada != null ? nombrePlanContratado : membresia == null ? null : membresia.getNombre();
     }
 
     public SocioMembresia(Socio socio, Membresia membresia){

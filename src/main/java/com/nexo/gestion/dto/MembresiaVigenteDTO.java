@@ -7,5 +7,12 @@ import java.time.LocalDate;
 public record MembresiaVigenteDTO(
         String tipo,
         TipoMembresia tipoMembresia,
-        LocalDate vencimiento
-) {}
+        LocalDate vencimiento,
+        Integer diasRestantes,
+        Integer diasCoberturaContinua,
+        LocalDate finCoberturaContinua
+) {
+    public MembresiaVigenteDTO(String tipo, TipoMembresia tipoMembresia, LocalDate vencimiento) {
+        this(tipo, tipoMembresia, vencimiento, null, null, null);
+    }
+}

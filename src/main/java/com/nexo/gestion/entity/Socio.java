@@ -18,7 +18,7 @@ public class Socio {
     private String email;
     @Column(name = "fecha_nacimiento")
     private LocalDate fechaNacimiento;
-    private boolean activo = false;
+    private Boolean activo = false;
     
     @OneToMany(mappedBy = "socio")
     List<SocioMembresia> membresias = new ArrayList<>();
@@ -53,7 +53,7 @@ public class Socio {
 
 
     public Boolean isActivo() {
-        return activo;
+        return Boolean.TRUE.equals(activo);
     }
 
     public void setActivo(boolean activo) {

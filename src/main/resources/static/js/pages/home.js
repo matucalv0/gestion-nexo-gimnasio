@@ -554,8 +554,11 @@ async function cargarInfoMembresiaHome(socio) {
           </div>
         </div>
       <div class="mt-2 border-t border-[#222] flex justify-between items-center px-4 py-3 bg-[#0a0a0a] rounded-b-xl">
-        <span class="text-sm font-bold text-gray-400">Vencimiento</span>
-        <span class="text-sm font-black text-white px-3 py-1 rounded bg-[#222] border border-[#333]">${membresia.vencimiento}</span>
+        <div class="text-sm font-bold text-gray-400">
+          <p>Período vigente: ${membresia.diasRestantes ?? "sin fecha definida"}</p>
+          <p>Cobertura continua: ${membresia.diasCoberturaContinua ?? "sin fecha definida"}</p>
+        </div>
+        <span class="text-sm font-black text-white px-3 py-1 rounded bg-[#222] border border-[#333]">${formatDate(membresia.finCoberturaContinua)}</span>
       </div>
     `;
   } catch {
@@ -606,9 +609,10 @@ async function cargarDashboard() {
       } else {
         listaPorVencer.innerHTML = data.listaPorVencer
           .map((s) => {
-            const urgente = s.diasRestantes <= 2;
-            const hoy = s.diasRestantes === 0;
-            const manana = s.diasRestantes === 1;
+            const diasContinuos = s.diasCoberturaContinua;
+            const urgente = diasContinuos <= 3;
+            const hoy = diasContinuos === 1;
+            const manana = diasContinuos === 2;
 
             const pillClass =
               hoy || manana
@@ -621,7 +625,7 @@ async function cargarDashboard() {
               ? "Hoy"
               : manana
                 ? "Mañana"
-                : `${s.diasRestantes} d`;
+                : `${diasContinuos} días`;
 
             return `
           <div class="glass-card flex items-center justify-between gap-3 p-4 cursor-pointer hover:bg-[#161616] group"
@@ -635,14 +639,15 @@ async function cargarDashboard() {
               <div class="min-w-0">
                 <p class="text-base font-bold text-gray-200 truncate group-hover:text-white transition-colors tracking-tight">${s.nombre}</p>
                 <p class="text-xs text-gray-500 font-medium truncate">${s.nombreMembresia}</p>
+                <p class="text-xs text-gray-400">Período vigente: ${s.diasRestantes} ${s.diasRestantes === 1 ? "día" : "días"}</p>
               </div>
             </div>
             <div class="flex items-center gap-4 flex-shrink-0">
               <div class="flex flex-col items-end hidden sm:flex">
-                <span class="text-xs text-gray-500 font-bold uppercase tracking-wider">Vence</span>
-                <span class="text-sm font-mono text-gray-300">${formatDate(s.fechaVencimiento)}</span>
+                <span class="text-xs text-gray-500 font-bold uppercase tracking-wider">Fin de cobertura continua</span>
+                <span class="text-sm font-mono text-gray-300">${formatDate(s.finCoberturaContinua)}</span>
               </div>
-              <span class="text-sm font-black px-3 py-1 rounded ${pillClass}">${diasLabel}</span>
+              <span aria-label="Vencimiento de la cobertura continua: ${diasLabel}" class="text-sm font-black px-3 py-1 rounded ${pillClass}">${diasLabel}</span>
               <svg class="w-5 h-5 text-[#333] group-hover:text-[var(--orange)] transition-colors transform -translate-x-2 opacity-0 group-hover:translate-x-0 group-hover:opacity-100" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
               </svg>

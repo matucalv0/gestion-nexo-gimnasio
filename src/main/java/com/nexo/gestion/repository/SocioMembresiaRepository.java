@@ -4,6 +4,7 @@ import com.nexo.gestion.entity.SocioMembresia;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -52,6 +53,39 @@ AND sm.fechaHasta >= CURRENT_DATE
 
     @EntityGraph(attributePaths = {"membresia"})
     List<SocioMembresia> findBySocioDniOrderByFechaInicioAsc(@NotBlank String dni);
+
+    @EntityGraph(attributePaths = {"membresia", "socio"})
+    List<SocioMembresia> findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(List<String> dnis);
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO cambio_cobertura(id_sm, id_pago, operacion, inicio_anterior, fin_anterior,
+                                         inicio_nuevo, fin_nuevo, activo_nuevo)
+            VALUES (:contrato, :pago, :operacion, :inicio, :fin, :nuevoInicio, :nuevoFin, :activo)
+            """, nativeQuery = true)
+    void registrarCambio(int contrato, int pago, String operacion, LocalDate inicio, LocalDate fin,
+                         LocalDate nuevoInicio, LocalDate nuevoFin, boolean activo);
+
+    interface MovimientoPrevio {
+        Integer getIdContrato();
+        String getOperacion();
+        LocalDate getInicioAnterior();
+        LocalDate getFinAnterior();
+        LocalDate getInicioNuevo();
+        LocalDate getFinNuevo();
+        boolean getActivoNuevo();
+        boolean getUltimo();
+    }
+
+    @Query(value = """
+            SELECT c.id_sm AS "idContrato", c.operacion, c.inicio_anterior AS "inicioAnterior",
+                   c.fin_anterior AS "finAnterior", c.inicio_nuevo AS "inicioNuevo",
+                   c.fin_nuevo AS "finNuevo", c.activo_nuevo AS "activoNuevo",
+                   NOT EXISTS (SELECT 1 FROM cambio_cobertura posterior
+                       WHERE posterior.id_sm=c.id_sm AND posterior.id>c.id) AS ultimo
+            FROM cambio_cobertura c WHERE c.id_pago=:pago ORDER BY c.id
+            """, nativeQuery = true)
+    List<MovimientoPrevio> movimientosDelPago(int pago);
 
 
     @Query(value = """
@@ -113,6 +147,12 @@ AND sm.fechaHasta >= CURRENT_DATE
             """, nativeQuery = true)
     Boolean estaActivoHoy(@Param("dni") String dni);
 
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM socio_membresia WHERE dni_socio = :dni AND activo
+                AND fecha_inicio <= :fecha AND (fecha_hasta IS NULL OR fecha_hasta >= :fecha))
+            """, nativeQuery = true)
+    boolean estaActivoEnFecha(String dni, LocalDate fecha);
+
     // Verificar si está activo considerando período de gracia
     @Query(value = """
             SELECT EXISTS (
@@ -162,43 +202,22 @@ AND sm.fechaHasta >= CURRENT_DATE
         """, nativeQuery = true)
     List<Object[]> sociosActivosSinAsistencia(@Param("dias") Integer dias);
 
-    // Socios con membresía que vence en los próximos N días
-    // EXCLUYE socios que ya tienen una membresía futura (ya renovaron)
+    // Un fin continuo cercano necesita, como mínimo, un período vigente que venza en el rango.
     @Query(value = """
-        SELECT DISTINCT ON (s.dni)
-            s.dni,
-            s.nombre,
-            s.telefono,
-            m.nombre as nombre_membresia,
-            sm.fecha_hasta,
-            (sm.fecha_hasta - CURRENT_DATE) as dias_restantes
-        FROM socio s
-        INNER JOIN socio_membresia sm ON s.dni = sm.dni_socio
-        INNER JOIN membresia m ON sm.id_membresia = m.id_membresia
-        WHERE sm.activo = true
-          AND sm.fecha_inicio <= CURRENT_DATE
-          AND sm.fecha_hasta >= CURRENT_DATE
-          AND sm.fecha_hasta <= CURRENT_DATE + :dias
-          -- Excluir si ya tiene otra membresía que empieza después de esta
-          AND NOT EXISTS (
-              SELECT 1 FROM socio_membresia sm2
-              WHERE sm2.dni_socio = s.dni
-                AND sm2.activo = true
-                AND sm2.fecha_inicio > sm.fecha_hasta
-          )
-        ORDER BY s.dni, sm.fecha_hasta ASC
+        SELECT DISTINCT dni_socio FROM socio_membresia
+        WHERE activo AND fecha_inicio <= :hoy AND fecha_hasta BETWEEN :hoy AND :limite
         """, nativeQuery = true)
-    List<Object[]> sociosPorVencerEnDias(@Param("dias") Integer dias);
+    List<String> candidatosPorVencer(LocalDate hoy, LocalDate limite);
 
     // Conteo de socios activos HOY (con membresía vigente)
     @Query(value = """
         SELECT COUNT(DISTINCT sm.dni_socio)
         FROM socio_membresia sm
         WHERE sm.activo = true
-          AND sm.fecha_inicio <= CURRENT_DATE
-          AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= CURRENT_DATE)
+          AND sm.fecha_inicio <= :hoy
+          AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy)
         """, nativeQuery = true)
-    Integer contarSociosActivosHoy();
+    Integer contarSociosActivosEnFecha(LocalDate hoy);
 
     // Batch query: obtener todos los DNIs activos de una lista (evita N+1)
     @Query(value = """

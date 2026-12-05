@@ -33,13 +33,15 @@ final class FinancialFrontendReview {
                 }
                 String path = call.get("path").asText();
                 boolean post = call.has("body");
-                assertTrue(post ? path.equals("/pagos") || path.equals("/gastos")
+                boolean vistaPrevia = path.equals("/pagos/vista-previa-cobertura");
+                assertTrue(post ? path.equals("/pagos") || path.equals("/gastos") || vistaPrevia
                         : path.equals("/empleados") || path.equals("/mediosdepago"));
                 var request = post ? MockMvcRequestBuilders.post(path).contentType("application/json")
                         .content(call.get("body").asText()) : MockMvcRequestBuilders.get(path);
                 var response = mvc.perform(request.cookie(new jakarta.servlet.http.Cookie("jwt", jwt)))
                         .andReturn().getResponse();
-                if (post) {
+                if (vistaPrevia) assertEquals(200, response.getStatus(), response.getContentAsString());
+                if (post && !vistaPrevia) {
                     assertEquals(201, response.getStatus(), response.getContentAsString());
                     String key = mapper.readTree(call.get("body").asText()).get("idempotencyKey").asText();
                     String table = path.equals("/gastos") ? "gasto" : "pago";

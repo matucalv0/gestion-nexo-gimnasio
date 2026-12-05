@@ -28,6 +28,11 @@ public class PagoController {
                 .body(pagoService.crearPago(dto));
     }
 
+    @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")
+    @PostMapping("/vista-previa-cobertura")
+    public ImpactoCoberturaDTO previsualizarCobertura(@Valid @RequestBody PagoCreateDTO dto) {
+        return pagoService.previsualizarCobertura(dto);
+    }
 
     @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")
     @GetMapping
@@ -121,4 +126,3 @@ public class PagoController {
     }
 
 }
-

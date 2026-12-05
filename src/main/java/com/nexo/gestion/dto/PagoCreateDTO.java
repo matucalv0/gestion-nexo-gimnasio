@@ -27,6 +27,8 @@ public class PagoCreateDTO {
     private String dniEmpleado;
     private Integer idDescuento;
     private LocalDate fechaInicioMembresia; // opcional: si se indica, se usa como inicio de la nueva membresía
+    private ModalidadInicio modalidadInicio;
+    private String confirmacionImpacto;
     private String idempotencyKey; // opcional: token único generado por el cliente para evitar doble cobro
     @NotNull
     @Valid
@@ -99,6 +101,11 @@ public class PagoCreateDTO {
     public String getIdempotencyKey() {
         return idempotencyKey;
     }
+
+    public ModalidadInicio getModalidadInicio() { return modalidadInicio; }
+    public void setModalidadInicio(ModalidadInicio modalidadInicio) { this.modalidadInicio = modalidadInicio; }
+    public String getConfirmacionImpacto() { return confirmacionImpacto; }
+    public void setConfirmacionImpacto(String confirmacionImpacto) { this.confirmacionImpacto = confirmacionImpacto; }
 
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;

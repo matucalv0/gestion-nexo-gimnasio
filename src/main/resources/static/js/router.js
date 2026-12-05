@@ -33,6 +33,7 @@ const ROUTES = {
 
 const DEFAULT_ROUTE = 'home';
 let currentModule = null;
+let routeVersion = 0;
 
 // Elemento principal donde se inyectarán las vistas
 let appContent = null;
@@ -58,6 +59,7 @@ export async function initRouter() {
 }
 
 async function handleRouteChange() {
+    const version = ++routeVersion;
     // 1. Validar sesión síncronamente rápida (si falla, manda a login localmente antes de hacer fetch)
     checkAuthSync();
 
@@ -90,6 +92,7 @@ async function handleRouteChange() {
         if (currentModule && typeof currentModule.destroy === 'function') {
             currentModule.destroy();
         }
+        currentModule = null;
 
         // 4. Hacer un fade-out rapido (opcional para UX, aquí simplificamos limpiando)
         appContent.innerHTML = '<div class="flex justify-center py-20"><div class="w-8 h-8 border-4 border-[var(--orange)] border-t-transparent rounded-full animate-spin"></div></div>'; // Loader
@@ -98,16 +101,20 @@ async function handleRouteChange() {
         const response = await fetch(route.fragment);
         if (!response.ok) throw new Error(`HTTP error ${response.status} fetching ${route.fragment}`);
         const html = await response.text();
+        if (version !== routeVersion) return;
 
         // 6. Inyectar HTML
         appContent.innerHTML = html;
 
         // 7. Cargar y ejecutar módulo JS
-        currentModule = await import(route.module + '?t=' + Date.now()); // cache busting temporal para dev, opcional
+        const module = await import(route.module + '?t=' + Date.now());
+        if (version !== routeVersion) return;
+        currentModule = module;
 
         if (typeof currentModule.init === 'function') {
             await currentModule.init();
         }
+        if (version !== routeVersion) return;
 
         // 8. Actualizar UI de active states (Sidebar)
         updateSidebarActiveState(routeId);
@@ -116,6 +123,7 @@ async function handleRouteChange() {
         window.scrollTo(0, 0);
 
     } catch (err) {
+        if (version !== routeVersion) return;
         console.error("Error cargando ruta:", err);
         appContent.innerHTML = `
             <div class="p-6 bg-red-900/20 border border-red-500/50 rounded-xl m-6">

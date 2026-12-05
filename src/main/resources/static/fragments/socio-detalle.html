@@ -149,7 +149,7 @@
               <p
                 class="text-[10px] text-gray-500 uppercase tracking-widest font-bold"
               >
-                Vencimiento
+                Período vigente
               </p>
               <p id="expiryDate" class="text-sm font-medium text-white">
                 --/--/----
@@ -195,6 +195,15 @@
             </svg>
             <span id="btnRenovarTexto">Renovar Membresía</span>
           </button>
+          <div id="opcionesRenovacion" hidden>
+            <label for="modalidadRenovacion" class="text-xs text-gray-400">Inicio de la renovación</label>
+            <select id="modalidadRenovacion" class="form-input">
+              <option value="CONTINUAR">Continuar la cobertura</option>
+              <option value="HOY">Desde hoy</option>
+              <option value="PERSONALIZADA">Fecha personalizada</option>
+            </select>
+            <input type="date" id="fechaRenovacion" class="form-input" aria-label="Fecha personalizada de renovación" hidden disabled>
+          </div>
           <button
             id="btnRegistrarPago"
             class="bg-[#1a1a1a] hover:bg-[#222] text-white border border-[#333] px-4 py-2 rounded-lg font-medium text-sm flex items-center gap-2 transition-colors"
@@ -276,13 +285,14 @@
         <p
           class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 group-hover:text-gray-400 transition-colors"
         >
-          Vence en
+          Cobertura continua
         </p>
-        <p
+        <p id="diasCoberturaContinua"
           class="text-2xl font-black text-gray-300 tracking-tight tabular-nums"
         >
           Cargando...
         </p>
+        <p id="finCoberturaContinua" class="text-xs text-gray-500"></p>
       </div>
       <div
         id="kpiVisitas"
@@ -325,11 +335,14 @@
                 />
               </svg>
             </div>
-            Detalle de Membresía
+            Contrataciones
           </h2>
+          <p id="proximaCobertura" class="text-sm text-gray-300 mb-2"></p>
+          <p class="text-sm text-gray-400 mb-3">Asistencias disponibles hoy: <strong id="cupoDisponible" class="text-gray-100">—</strong></p>
+          <p id="impactoRenovacion" role="status" hidden class="whitespace-pre-line mb-3 rounded-lg border border-amber-500/30 p-3 text-sm text-amber-300"></p>
           <div
             id="membresiaContainer"
-            class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
+            class="grid grid-cols-1 md:grid-cols-2 gap-4"
           >
             <!-- Cards dinámicas -->
             <div class="py-8 col-span-full">
@@ -434,9 +447,10 @@
 <!-- Modal confirmar anulación -->
 <div
   id="modalAnularPago"
+  role="dialog" aria-modal="true" aria-labelledby="tituloAnularPago"
   class="fixed inset-0 z-50 flex items-center justify-center hidden"
 >
-  <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+  <div class="modal-backdrop absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
   <div
     class="relative bg-[#0f0f0f] border border-[#222] rounded-2xl w-full max-w-md shadow-2xl p-6 overflow-hidden"
   >
@@ -467,7 +481,7 @@
             />
           </svg>
         </div>
-        <h3 class="text-lg font-bold text-white tracking-tight">
+        <h3 id="tituloAnularPago" class="text-lg font-bold text-white tracking-tight">
           ¿Anular este pago?
         </h3>
       </div>
@@ -507,13 +521,14 @@
                 d="M6 18L18 6M6 6l12 12"
               ></path>
             </svg>
-            <span>Desactivará la membresía asociada al cliente</span>
+            <span id="modalEfectosPago"></span>
           </div>
         </div>
         <p
           id="modalPagoInfo"
           class="text-red-400 text-sm font-medium p-3 bg-red-500/10 rounded-lg border border-red-500/20"
         ></p>
+        <p id="modalConflictoPago" role="alert" hidden class="whitespace-pre-line text-sm text-amber-300"></p>
       </div>
 
       <div class="flex gap-3">

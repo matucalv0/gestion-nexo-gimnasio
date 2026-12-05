@@ -2,6 +2,7 @@ import { checkAuth } from "../auth/auth.js";
 import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { renderPagination } from "../ui/pagination.js";
+import { mensajeReversion, textoReversion } from "../utils/pago-cobertura.js";
 
 import { byId, removeAll, setVisible } from "./finanzas/dom.js";
 import {
@@ -286,7 +287,7 @@ async function onVerDetalleClick({ id, tipo }) {
 function onEliminarClick({ id, tipo }) {
   Alerta.confirm({
     titulo: `¿Eliminar ${tipo === "INGRESO" ? "pago" : "gasto"}?`,
-    mensaje: `¿Seguro que deseas eliminar este ${tipo === "INGRESO" ? "pago" : "gasto"}?`,
+    mensaje: tipo === "INGRESO" ? textoReversion() : "¿Seguro que deseas eliminar este gasto?",
     textoConfirmar: "Eliminar",
     onConfirm: async () => {
       await eliminarMovimiento(id, tipo);
@@ -474,6 +475,8 @@ function renderMovimientos(movimientos) {
 }
 
 async function eliminarMovimiento(id, tipo) {
+  const conflicto = document.getElementById("conflictoMovimiento");
+  if (conflicto) conflicto.hidden = true;
   try {
     let endpoint;
 
@@ -491,6 +494,13 @@ async function eliminarMovimiento(id, tipo) {
     const res = await authFetch(endpoint, { method: "DELETE" });
 
     if (!res.ok) {
+      if (tipo === "INGRESO" && res.status === 409 && conflicto) {
+        const error = await res.json().catch(() => null);
+        conflicto.textContent = mensajeReversion(error, "No se pudo eliminar el pago.");
+        conflicto.hidden = false;
+        conflicto.focus();
+        return;
+      }
       throw new Error("Error al eliminar movimiento");
     }
 

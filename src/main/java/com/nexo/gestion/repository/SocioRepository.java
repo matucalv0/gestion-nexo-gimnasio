@@ -1,5 +1,6 @@
 package com.nexo.gestion.repository;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.dto.MembresiaVigenteDTO;
 import com.nexo.gestion.entity.Socio;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -11,6 +12,14 @@ import java.util.List;
 import java.util.Optional;
 
 public interface SocioRepository extends JpaRepository<Socio, String> {
+    @Query(value = "SELECT identidad_cobertura FROM socio WHERE dni = :dni FOR UPDATE", nativeQuery = true)
+    Optional<Long> bloquearIdentidadCobertura(@Param("dni") String dni);
+
+    @Query(value = "SELECT dni FROM socio WHERE identidad_cobertura=:identidad FOR UPDATE", nativeQuery = true)
+    Optional<String> bloquearSocioPorIdentidad(long identidad);
+
+    @Query(value = "SELECT identidad_cobertura FROM socio WHERE dni = :dni", nativeQuery = true)
+    Optional<Long> identidadCobertura(@Param("dni") String dni);
     @Query("SELECT s FROM Socio s WHERE (LOWER(s.nombre) LIKE :query OR s.dni LIKE :query)")
     List<Socio> buscarPorNombreODni(@Param("query") String query);
 
@@ -24,21 +33,22 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_inicio
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND sm2.fecha_inicio <= CURRENT_DATE
-                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                  AND sm2.fecha_inicio <= :hoy
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s
             INNER JOIN membresias_activas ma ON ma.dni_socio = s.dni
             WHERE :q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q
-            ORDER BY ma.fecha_hasta - CURRENT_DATE ASC, s.nombre ASC
+            ORDER BY ma.fecha_hasta ASC NULLS LAST, s.nombre ASC
             LIMIT :limit OFFSET :offset
             """, nativeQuery = true)
     java.util.List<Socio> buscarSociosActivos(
             @Param("q") String q,
             @Param("limit") int limit,
-            @Param("offset") int offset
+            @Param("offset") int offset,
+            LocalDate hoy
     );
 
     // Búsqueda de socios VENCIDOS (membresía vencida), ordenados por días vencidos (ascendente)
@@ -49,8 +59,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.id_sm
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND sm2.fecha_inicio <= CURRENT_DATE
-                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                  AND sm2.fecha_inicio <= :hoy
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             ),
             ultimas_membresias AS (
@@ -59,22 +69,23 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_hasta
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
+                ORDER BY sm2.dni_socio, (sm2.fecha_inicio > :hoy) DESC, sm2.fecha_hasta DESC NULLS FIRST
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s
             LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
             INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
             WHERE ma.id_sm IS NULL
-              AND CURRENT_DATE > um.fecha_hasta
+              AND :hoy > um.fecha_hasta
               AND (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
-            ORDER BY (CURRENT_DATE - um.fecha_hasta) ASC, s.nombre ASC
+            ORDER BY um.fecha_hasta DESC, s.nombre ASC
             LIMIT :limit OFFSET :offset
             """, nativeQuery = true)
     java.util.List<Socio> buscarSociosVencidos(
             @Param("q") String q,
             @Param("limit") int limit,
-            @Param("offset") int offset
+            @Param("offset") int offset,
+            LocalDate hoy
     );
 
     // Búsqueda de socios SIN MEMBRESÍA, ordenados por nombre
@@ -100,10 +111,10 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             SELECT COUNT(DISTINCT sm.dni_socio)
             FROM socio_membresia sm
             WHERE sm.activo = true
-              AND sm.fecha_inicio <= CURRENT_DATE
-              AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= CURRENT_DATE)
+              AND sm.fecha_inicio <= :hoy
+              AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy)
             """, nativeQuery = true)
-    Long contarSociosActivos();
+    Long contarSociosActivos(LocalDate hoy);
 
     @Query(value = """
             SELECT COUNT(DISTINCT s.dni)
@@ -112,10 +123,14 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 SELECT 1 FROM socio_membresia sm
                 WHERE sm.dni_socio = s.dni
                   AND sm.activo = true
-                  AND CURRENT_DATE > sm.fecha_hasta
+                  AND :hoy > sm.fecha_hasta
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM socio_membresia sm WHERE sm.dni_socio = s.dni AND sm.activo = true
+                  AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy)
             )
             """, nativeQuery = true)
-    Long contarSociosVencidos();
+    Long contarSociosVencidos(LocalDate hoy);
 
      @Query(value = """
             SELECT COUNT(DISTINCT s.dni)
@@ -137,8 +152,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_inicio
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND sm2.fecha_inicio <= CURRENT_DATE
-                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                  AND sm2.fecha_inicio <= :hoy
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT COUNT(DISTINCT s.dni)
@@ -146,7 +161,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             INNER JOIN membresias_activas ma ON ma.dni_socio = s.dni
             WHERE :q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q
             """, nativeQuery = true)
-    Long contarSociosActivosFiltrado(@Param("q") String q);
+    Long contarSociosActivosFiltrado(@Param("q") String q, LocalDate hoy);
 
     @Query(value = """
             WITH membresias_activas AS (
@@ -155,8 +170,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.id_sm
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND sm2.fecha_inicio <= CURRENT_DATE
-                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                  AND sm2.fecha_inicio <= :hoy
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             ),
             ultimas_membresias AS (
@@ -165,17 +180,17 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_hasta
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
+                ORDER BY sm2.dni_socio, (sm2.fecha_inicio > :hoy) DESC, sm2.fecha_hasta DESC NULLS FIRST
             )
             SELECT COUNT(DISTINCT s.dni)
             FROM socio s
             LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
             INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
             WHERE ma.id_sm IS NULL
-              AND CURRENT_DATE > um.fecha_hasta
+              AND :hoy > um.fecha_hasta
               AND (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
             """, nativeQuery = true)
-    Long contarSociosVencidosFiltrado(@Param("q") String q);
+    Long contarSociosVencidosFiltrado(@Param("q") String q, LocalDate hoy);
 
     @Query(value = """
             SELECT COUNT(DISTINCT s.dni)
@@ -193,8 +208,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             WHERE (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
             AND (
                 :activo IS NULL OR :activo = 'TODOS' OR
-                (:activo = 'ACTIVOS' AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio <= CURRENT_DATE AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE))) OR
-                (:activo = 'VENCIDOS' AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio <= CURRENT_DATE AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)) AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true)) OR
+                (:activo = 'ACTIVOS' AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio <= :hoy AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= :hoy))) OR
+                (:activo = 'VENCIDOS' AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= :hoy)) AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaHasta < :hoy)) OR
+                (:activo = 'FUTUROS' AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio > :hoy) AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio <= :hoy AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= :hoy))) OR
                 (:activo = 'SIN_MEMBRESIA' AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true))
             )
             ORDER BY s.nombre ASC
@@ -202,8 +218,14 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
     org.springframework.data.domain.Page<Socio> buscarSociosPaginados(
             @Param("q") String q,
             @Param("activo") String activo,
-            org.springframework.data.domain.Pageable pageable
+            org.springframework.data.domain.Pageable pageable,
+            LocalDate hoy
     );
+
+    default org.springframework.data.domain.Page<Socio> buscarSociosPaginados(
+            String q, String activo, org.springframework.data.domain.Pageable pageable) {
+        return buscarSociosPaginados(q, activo, pageable, CoberturaTemporal.hoy());
+    }
 
     @Query(value = """
             SELECT count(*) 
@@ -211,8 +233,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             JOIN socio_membresia sc ON sc.dni_socio = a.dni 
             WHERE sc.id_sm = :idSm 
               AND a.dni = :dni 
-              AND a.fecha_hora::date >= sc.fecha_inicio 
-              AND a.fecha_hora::date <= sc.fecha_hasta 
+              AND fecha_arg(a.fecha_hora) >= sc.fecha_inicio
+              AND (sc.fecha_hasta IS NULL OR fecha_arg(a.fecha_hora) <= sc.fecha_hasta)
               AND a.estado_asistencia = 'VALIDA'
             """, nativeQuery = true)
     Long diasAsistidos(@Param("idSm") Integer id_sm, @Param("dni") String dni);
@@ -227,21 +249,21 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                JOIN sm.membresia m
                WHERE sm.socio.dni = :dni
                AND sm.activo = true
-               AND sm.fechaInicio <= CURRENT_DATE
-               AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)
+               AND sm.fechaInicio <= :hoy
+               AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= :hoy)
                ORDER BY sm.fechaHasta DESC
             """)
-    List<MembresiaVigenteDTO> findMembresiasVigentes(@Param("dni") String dni);
+    List<MembresiaVigenteDTO> findMembresiasVigentes(@Param("dni") String dni, LocalDate hoy);
 
     @Query("""
                SELECT CASE WHEN COUNT(sm) > 0 THEN true ELSE false END
                FROM SocioMembresia sm
                WHERE sm.socio.dni = :dni
                AND sm.activo = true
-               AND sm.fechaInicio <= CURRENT_DATE
-               AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)
+               AND sm.fechaInicio <= :hoy
+               AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= :hoy)
             """)
-    boolean existsMembresiaActiva(@Param("dni") String dni);
+    boolean existsMembresiaActiva(@Param("dni") String dni, LocalDate hoy);
 
     @Query(
             value = """
@@ -258,59 +280,59 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
 
     boolean existsByEmail(String email);
 
-    // Query para listado extendido de socios con info de membresía y asistencias
-    @Query(value = """
+    // Los filtros y sus contadores comparten exactamente la misma clasificación.
+    String COBERTURA_LISTADO = """
         WITH membresias_activas AS (
             SELECT DISTINCT ON (sm2.dni_socio) 
                 sm2.dni_socio,
                 sm2.id_sm,
-                sm2.id_membresia,
                 sm2.fecha_hasta
             FROM socio_membresia sm2 
             WHERE sm2.activo = true
-              AND sm2.fecha_inicio <= CURRENT_DATE
-              AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+              AND sm2.fecha_inicio <= :hoy
+              AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
             ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
         ),
         ultimas_membresias AS (
             SELECT DISTINCT ON (sm2.dni_socio)
                 sm2.dni_socio,
+                sm2.fecha_inicio,
                 sm2.fecha_hasta
             FROM socio_membresia sm2
             WHERE sm2.activo = true
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
+            ORDER BY sm2.dni_socio, (sm2.fecha_inicio > :hoy) DESC,
+                     sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
         )
-        SELECT 
-            s.dni,
-            s.nombre,
-            s.telefono,
-            s.email,
-            s.fecha_nacimiento,
-            m.nombre as nombre_membresia,
-            ma.fecha_hasta as fecha_vencimiento_activa,
-            CASE WHEN ma.fecha_hasta IS NOT NULL THEN (ma.fecha_hasta - CURRENT_DATE) ELSE NULL END as dias_restantes,
-            CASE 
-                WHEN ma.fecha_hasta IS NOT NULL THEN NULL 
-                WHEN um.fecha_hasta IS NOT NULL AND um.fecha_hasta < CURRENT_DATE THEN (CURRENT_DATE - um.fecha_hasta) 
-                ELSE NULL 
-            END as dias_vencidos,
-            um.fecha_hasta as ultima_membresia_fecha,
-            (SELECT MAX(a.fecha_hora) FROM asistencia a WHERE a.dni = s.dni) as ultima_asistencia
+        """;
+
+    String FILTROS_LISTADO = """
         FROM socio s
         LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
-        LEFT JOIN membresia m ON ma.id_membresia = m.id_membresia
         LEFT JOIN ultimas_membresias um ON um.dni_socio = s.dni AND ma.id_sm IS NULL
         WHERE (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
           AND (
               CAST(:activo AS text) IS NULL OR CAST(:activo AS text) = 'TODOS'
               OR (CAST(:activo AS text) = 'ACTIVOS' AND ma.id_sm IS NOT NULL)
-              OR (CAST(:activo AS text) = 'VENCIDOS' AND ma.id_sm IS NULL AND um.fecha_hasta IS NOT NULL)
-              OR (CAST(:activo AS text) = 'SIN_MEMBRESIA' AND ma.id_sm IS NULL AND um.fecha_hasta IS NULL)
+              OR (CAST(:activo AS text) = 'FUTUROS' AND um.fecha_inicio > :hoy)
+              OR (CAST(:activo AS text) = 'VENCIDOS' AND um.fecha_inicio <= :hoy AND um.fecha_hasta < :hoy)
+              OR (CAST(:activo AS text) = 'SIN_MEMBRESIA' AND ma.id_sm IS NULL AND um.dni_socio IS NULL)
           )
+        """;
+
+    @Query(value = COBERTURA_LISTADO + """
+        SELECT
+            s.dni,
+            s.nombre,
+            s.telefono,
+            s.email,
+            s.fecha_nacimiento,
+            (SELECT MAX(a.fecha_hora) FROM asistencia a WHERE a.dni = s.dni) as ultima_asistencia
+        """ + FILTROS_LISTADO + """
         ORDER BY 
             CASE 
-                WHEN ma.fecha_hasta IS NOT NULL THEN (ma.fecha_hasta - CURRENT_DATE)
-                WHEN um.fecha_hasta IS NOT NULL THEN (CURRENT_DATE - um.fecha_hasta)
+                WHEN ma.fecha_hasta IS NOT NULL THEN (ma.fecha_hasta - CAST(:hoy AS date))
+                WHEN um.fecha_inicio > :hoy THEN (um.fecha_inicio - CAST(:hoy AS date))
+                WHEN um.fecha_hasta IS NOT NULL THEN (CAST(:hoy AS date) - um.fecha_hasta)
                 ELSE 99999
             END ASC,
             s.nombre ASC
@@ -320,43 +342,15 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             @Param("q") String q,
             @Param("activo") String activo,
             @Param("limit") int limit,
-            @Param("offset") int offset
+            @Param("offset") int offset,
+            @Param("hoy") LocalDate hoy
     );
 
-    @Query(value = """
-        WITH membresias_activas AS (
-            SELECT DISTINCT ON (sm2.dni_socio) 
-                sm2.dni_socio,
-                sm2.id_sm
-            FROM socio_membresia sm2 
-            WHERE sm2.activo = true
-              AND sm2.fecha_inicio <= CURRENT_DATE
-              AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
-        ),
-        ultimas_membresias AS (
-            SELECT DISTINCT ON (sm2.dni_socio)
-                sm2.dni_socio,
-                sm2.fecha_hasta
-            FROM socio_membresia sm2
-            WHERE sm2.activo = true
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
-        )
-        SELECT COUNT(DISTINCT s.dni)
-        FROM socio s
-        LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
-        LEFT JOIN ultimas_membresias um ON um.dni_socio = s.dni AND ma.id_sm IS NULL
-        WHERE (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
-          AND (
-              CAST(:activo AS text) IS NULL OR CAST(:activo AS text) = 'TODOS'
-              OR (CAST(:activo AS text) = 'ACTIVOS' AND ma.id_sm IS NOT NULL)
-              OR (CAST(:activo AS text) = 'VENCIDOS' AND ma.id_sm IS NULL AND um.fecha_hasta IS NOT NULL)
-              OR (CAST(:activo AS text) = 'SIN_MEMBRESIA' AND ma.id_sm IS NULL AND um.fecha_hasta IS NULL)
-          )
-        """, nativeQuery = true)
+    @Query(value = COBERTURA_LISTADO + "SELECT COUNT(*)\n" + FILTROS_LISTADO, nativeQuery = true)
     Long contarSociosExtendidos(
             @Param("q") String q,
-            @Param("activo") String activo
+            @Param("activo") String activo,
+            @Param("hoy") LocalDate hoy
     );
 
     // Búsqueda de todos los socios ordenados alfabéticamente
@@ -383,8 +377,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_inicio
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND sm2.fecha_inicio <= CURRENT_DATE
-                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                  AND sm2.fecha_inicio <= :hoy
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
@@ -397,7 +391,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
     java.util.List<Socio> buscarSociosActivosNative(
             @Param("q") String q,
             @Param("limit") int limit,
-            @Param("offset") int offset
+            @Param("offset") int offset,
+            LocalDate hoy
     );
 
     // Búsqueda de socios VENCIDOS ordenados por hace cuántos días venció ascendente (los vencidos más recientemente primero)
@@ -408,8 +403,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.id_sm
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND sm2.fecha_inicio <= CURRENT_DATE
-                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                  AND sm2.fecha_inicio <= :hoy
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             ),
             ultimas_membresias AS (
@@ -418,14 +413,14 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_hasta
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
+                ORDER BY sm2.dni_socio, (sm2.fecha_inicio > :hoy) DESC, sm2.fecha_hasta DESC NULLS FIRST
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s
             LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
             INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
             WHERE ma.id_sm IS NULL
-              AND CURRENT_DATE > um.fecha_hasta
+              AND :hoy > um.fecha_hasta
               AND (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
             ORDER BY um.fecha_hasta DESC, LOWER(s.nombre) ASC
             LIMIT :limit OFFSET :offset
@@ -433,7 +428,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
     java.util.List<Socio> buscarSociosVencidosNative(
             @Param("q") String q,
             @Param("limit") int limit,
-            @Param("offset") int offset
+            @Param("offset") int offset,
+            LocalDate hoy
     );
 
     // Búsqueda de socios SIN MEMBRESÍA ordenados alfabéticamente

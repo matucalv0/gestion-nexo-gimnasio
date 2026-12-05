@@ -148,10 +148,10 @@ async function cargarSocios() {
     const data = await res.json();
 
     // Actualizar contadores globales de pestañas
-    const totalTodos = (data.totalActivos || 0) + (data.totalVencidos || 0) + (data.totalSinMembresia || 0);
-    actualizarContador("contadorTodos", totalTodos);
+    actualizarContador("contadorTodos", data.totalTodos);
     if (data.totalActivos !== undefined) actualizarContador("contadorActivos", data.totalActivos);
     if (data.totalVencidos !== undefined) actualizarContador("contadorVencidos", data.totalVencidos);
+    actualizarContador("contadorFuturos", data.totalFuturos);
     if (data.totalSinMembresia !== undefined) actualizarContador("contadorSinMembresia", data.totalSinMembresia);
 
     // Renderizar la Master Table usando el componente centralizado
@@ -207,6 +207,8 @@ function renderSociosTable(socios) {
         render: (s) => {
           if (s.tieneMembresiaVigente) {
             return createStatusBadge(s.nombreMembresia || "Activa", "success", true);
+          } else if (s.contratacionesFuturas?.length) {
+            return createStatusBadge("Programada · sin cobertura hoy", "neutral");
           } else if (s.diasVencidos !== null && s.diasVencidos !== undefined) {
             return createStatusBadge("Vencida", "danger");
           } else {
@@ -221,10 +223,13 @@ function renderSociosTable(socios) {
             const diasColor = s.diasRestantes <= 5 ? "text-orange-400 font-semibold" : "text-green-400 font-medium";
             return `
               <div class="flex flex-col items-start">
-                <span class="text-xs ${diasColor}">${diasTexto}</span>
+                <span class="text-xs ${diasColor}">Período: ${diasTexto}</span>
+                <span class="text-xs text-gray-400">Continuos: ${formatDiasRestantes(s.diasCoberturaContinua)}</span>
                 <span class="text-[11px] text-gray-500 font-mono">${s.fechaVencimientoMembresia ? formatDate(s.fechaVencimientoMembresia) : ""}</span>
               </div>
             `;
+          } else if (s.contratacionesFuturas?.length) {
+            return `<span class="text-xs text-gray-400">Próxima: ${formatDate(s.contratacionesFuturas[0].fechaInicio)}</span>`;
           } else if (s.diasVencidos !== null && s.diasVencidos !== undefined) {
             const diasTexto = formatDiasDesdeVencimiento(s.diasVencidos);
             const diasColor = s.diasVencidos > 7 ? "text-red-400 font-semibold" : "text-red-300 font-medium";

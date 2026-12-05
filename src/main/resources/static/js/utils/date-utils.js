@@ -122,7 +122,6 @@ export function formatDateLong(dateValue) {
 export function formatDiasRestantes(dias) {
   if (dias === null || dias === undefined) return '-';
   const d = Math.max(0, dias);
-  if (d === 0) return 'Vence hoy';
   const plural = d !== 1 ? 's' : '';
   return `${d} día${plural} restante${plural}`;
 }

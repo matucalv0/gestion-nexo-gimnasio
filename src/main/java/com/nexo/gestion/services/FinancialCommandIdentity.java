@@ -18,7 +18,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
-/** Version 1 hashes only inputs used by the command, never computed results. */
+/** Financial fingerprints encode the submitted command, never its computed result. */
 final class FinancialCommandIdentity {
     private FinancialCommandIdentity() { }
 
@@ -44,6 +44,20 @@ final class FinancialCommandIdentity {
                 if (line == null) { field(out, null); continue; }
                 field(out, line.getCantidad()); field(out, line.getIdProducto()); field(out, line.getIdMembresia());
             }
+        });
+    }
+
+    static String paymentV2(PagoCreateDTO dto) {
+        return hash("v2", out -> {
+            field(out, payment(dto));
+            field(out, dto.getModalidadInicio());
+            field(out, dto.getConfirmacionImpacto());
+        });
+    }
+
+    static String impacto(Object... campos) {
+        return hash(out -> {
+            for (Object campo : campos) field(out, campo);
         });
     }
 
@@ -85,10 +99,14 @@ final class FinancialCommandIdentity {
     private interface Encoder { void write(DataOutputStream out) throws IOException; }
 
     private static String hash(Encoder encoder) {
+        return hash("v1", encoder);
+    }
+
+    private static String hash(String version, Encoder encoder) {
         try {
             var bytes = new ByteArrayOutputStream();
             try (var out = new DataOutputStream(bytes)) { encoder.write(out); }
-            return "v1:" + HexFormat.of().formatHex(digest(bytes.toByteArray()));
+            return version + ":" + HexFormat.of().formatHex(digest(bytes.toByteArray()));
         } catch (IOException e) { throw new IllegalStateException(e); }
     }
 

@@ -24,7 +24,7 @@ class V10UpgradeTest {
                         "VALUES (10,'INSUMOS','synthetic',9001,'legacy-expense')");
             }
             var v10 = Flyway.configure().dataSource(ds).locations("classpath:db/migration")
-                    .baselineOnMigrate(true).baselineVersion("0").load();
+                    .baselineOnMigrate(true).baselineVersion("0").target("10").load();
             assertEquals(1, v10.migrate().migrationsExecuted);
             assertTrue(v10.validateWithResult().validationSuccessful);
             try (var c = ds.getConnection(); var s = c.createStatement()) {

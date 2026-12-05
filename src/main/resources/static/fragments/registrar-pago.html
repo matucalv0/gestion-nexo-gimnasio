@@ -369,83 +369,17 @@
           id="fechaInicioGroup"
           class="form-group hidden mt-4 pt-3 border-t border-gray-700/50"
         >
-          <label class="form-label text-xs mb-1"
-            >Renovación de Membresía:</label
-          >
-          <div
-            class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 bg-gray-900/40 p-3 rounded-md border border-gray-700"
-          >
-            <label
-              class="flex items-center gap-2 cursor-pointer text-sm text-gray-300 hover:text-white transition-colors"
-            >
-              <input
-                type="radio"
-                name="fechaInicio"
-                value="vencimiento"
-                class="accent-orange-500"
-                checked
-              />
-              <span
-                >Desde vencimiento (<span
-                  id="lblFechaVencimiento"
-                  class="text-orange-400"
-                ></span
-                >)</span
-              >
-            </label>
-            <label
-              class="flex items-center gap-2 cursor-pointer text-sm text-gray-300 hover:text-white transition-colors"
-            >
-              <input
-                type="radio"
-                name="fechaInicio"
-                value="hoy"
-                class="accent-orange-500"
-              />
-              <span>Desde hoy (<span id="lblFechaHoy"></span>)</span>
-            </label>
-            <div class="flex flex-wrap items-center gap-2">
-              <label
-                class="flex items-center gap-2 cursor-pointer text-sm text-gray-300 hover:text-white transition-colors"
-              >
-                <input
-                  type="radio"
-                  name="fechaInicio"
-                  value="otro"
-                  class="accent-orange-500"
-                />
-                <span>Personalizada:</span>
-              </label>
-              <div id="fechaCustomContainer" class="hidden">
-                <input
-                  type="date"
-                  id="fechaCustom"
-                  class="form-input text-xs py-1 px-2 h-7 w-32"
-                />
-              </div>
-            </div>
-          </div>
-          <!-- Warning de asistencias pendientes no cubiertas -->
-          <div
-            id="warningAsistenciasPendientes"
-            class="hidden mt-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-start gap-2"
-          >
-            <svg
-              class="w-4 h-4 shrink-0 mt-0.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
-              />
-            </svg>
-            <span id="warningAsistenciasPendientesTexto"></span>
+          <label class="form-label text-xs mb-1" for="modalidadPago">Inicio de la cobertura</label>
+          <div class="flex flex-wrap items-center gap-3">
+            <select class="form-input" id="modalidadPago">
+              <option value="CONTINUAR">Continuar la cobertura</option>
+              <option value="HOY">Desde hoy</option>
+              <option value="PERSONALIZADA">Fecha personalizada</option>
+            </select>
+            <input type="date" id="fechaCustom" class="form-input" aria-label="Fecha personalizada de inicio" hidden disabled>
           </div>
         </div>
+        <p id="impactoPago" role="status" hidden class="whitespace-pre-line mt-3 rounded-lg border border-amber-500/30 p-3 text-sm text-amber-300"></p>
       </div>
     </form>
 

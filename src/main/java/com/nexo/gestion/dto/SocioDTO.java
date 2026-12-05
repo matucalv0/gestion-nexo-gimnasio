@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
 import java.time.LocalDate;
+import java.util.List;
 
 public record SocioDTO(
                 @NotBlank String dni,
@@ -18,5 +19,16 @@ public record SocioDTO(
                 LocalDate ultimaMembresiaVencimiento,
                 boolean tieneMembresiaVigente,
                 String nombreMembresia,
-                RutinaDTO rutinaActiva) {
+                RutinaDTO rutinaActiva,
+                Integer diasCoberturaContinua,
+                LocalDate finCoberturaContinua,
+                List<SocioMembresiaDTO> contratacionesFuturas) {
+    public SocioDTO(String dni, String nombre, String telefono, String email, LocalDate fechaNacimiento,
+                    boolean activo, Integer diasRestantes, Integer diasVencidos, LocalDate fechaVencimientoMembresia,
+                    LocalDate ultimaMembresiaVencimiento, boolean tieneMembresiaVigente,
+                    String nombreMembresia, RutinaDTO rutinaActiva) {
+        this(dni, nombre, telefono, email, fechaNacimiento, activo, diasRestantes, diasVencidos,
+                fechaVencimientoMembresia, ultimaMembresiaVencimiento, tieneMembresiaVigente, nombreMembresia,
+                rutinaActiva, null, null, List.of());
+    }
 }

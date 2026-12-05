@@ -1,6 +1,6 @@
 # N1: identidad financiera y decisiones comerciales
 
-Estado: **CON-H7 y N1.1 backend, frontend y general APPROVED exclusivamente en el entorno experimental**, según revisión independiente aceptada por el usuario. V10 se aplicó solo en sandbox; no hay validación productiva ni autorización de despliegue. Las reglas comerciales de membresías siguen pendientes.
+Estado: **CON-H7, N1.1 y el dominio integrado N1.2–N1.4 APPROVED exclusivamente en el entorno experimental**, incluidos los hallazgos H1–H4, según revisión independiente aceptada por el usuario. V10–V12 se aplicaron solo en sandbox; no hay validación productiva ni autorización de despliegue. Las decisiones comerciales D1–D6 están implementadas y verificadas en ese alcance.
 
 ## Identidad financiera
 
@@ -39,6 +39,73 @@ El cliente debe conservar la clave y el comando pendiente ante respuesta inciert
 
 Cada operación que escribe o depende de cobertura debe adquirir primero un bloqueo de fila sobre la identidad estable del socio, antes de consultar vigencia o modificar membresías, pagos y asistencias. Renovación, asignación directa, anulación/eliminación y registro de asistencia deben compartir la misma regla; si una operación involucra varios socios, ordenar las claves antes de bloquear. Bloqueos por socio distinto permiten progreso independiente. Precisar tratamiento de socios inexistentes y cambio de DNI antes de implementar; comprobar resultados con transacciones y conexiones separadas y barreras que prueben el bloqueo. Ninguna política de encadenamiento se decide mediante el lock.
 
+### Contrato backend N1.2
+
+- `POST /pagos/vista-previa-cobertura` recibe el mismo comando que `POST /pagos` y devuelve fechas, cambios por contrato, días perdidos y `token`. No reserva cobertura. Para confirmar, enviar ese token en `confirmacionImpacto` con el mismo comando. Un impacto sin confirmación o una confirmación obsoleta devuelve HTTP 409 con `message` e `impacto` recalculado, siempre que la operación siga siendo válida.
+- `modalidadInicio`: `CONTINUAR` inicia después de la cadena continua, o desde hoy si no hay cobertura actual; `HOY` usa la fecha comercial; `PERSONALIZADA` exige `fechaInicioMembresia`. Si se omite la modalidad, una fecha explícita equivale a `PERSONALIZADA`; en los demás casos se usa `CONTINUAR`. Se rechazan coberturas sin fin verificable, solapamientos heredados, retroactividad, cantidad distinta de uno y movimiento de un período personalizado. Desde N1.3, una asistencia en el tramo afectado se reevalúa.
+- En el alta, el lock de intención de N1.1 y su resolución de replay preceden a `SELECT … FOR UPDATE` sobre la fila del socio. V11 asigna una identidad inmutable independiente del DNI. La cobertura se relee bajo ese lock antes de persistir pago, detalles e historial. Los nuevos pagos con membresía guardan un fingerprint v2 que incluye modalidad y confirmación; los v1 conservan el formato y el replay original.
+- V11 separa fechas contratadas y efectivas, guarda nombre, tipo, duración y cupo, y conserva la identidad del plan y el precio unitario pactado. Los movimientos actualizan solo cobertura efectiva y agregan una fila en `cambio_cobertura`. Los contratos antiguos conservan sus fechas y precios existentes, con snapshot desconocido; el nombre de catálogo solo sirve como etiqueta heredada de lectura. Un reemplazo completo deja el contrato anterior inactivo, con sus fechas conservadas como referencia.
+- Los indicadores `diasRestantes`, `diasCoberturaContinua`, `finCoberturaContinua` y `contratacionesFuturas` usan el día comercial `America/Argentina/Buenos_Aires`. El laboratorio usa UTC en la JVM. Una cobertura declarada abierta por datos heredados se puede leer con horizonte indeterminado; las renovaciones no reinterpretan ese período.
+
+### Reversiones y asistencias N1.3
+
+- `PATCH /pagos/{id}/anular` y `DELETE /pagos/{id}` conservan estados terminales distintos y no generan devoluciones. La reconstrucción desplaza los períodos futuros dependientes de la cobertura retirada, manteniendo duración efectiva, orden, precio, snapshots y vínculo al pago. Se detiene ante una brecha preexistente. Si la contratación anulada desplazó períodos, las fechas anteriores de V11 solo se recuperan si los períodos siguen sin iniciarse y no hay cambios posteriores sobre ellos. V12 registra el movimiento como `RECONSTRUCCION`.
+- Si cerrar la brecha requiere modificar un período iniciado, desplazar una fecha personalizada, resolver solapamientos nuevos o deshacer operaciones posteriores, la operación devuelve `409` con `message` e `impacto`. No se emite token de confirmación porque este backend no autoriza reinterpretar la historia automáticamente.
+- La atribución es opcional y se limita a un contrato del mismo socio. La reevaluación preserva la fecha y hora de cada asistencia, y procesa las fechas afectadas y las bolsas de asistencia que comparten los contratos involucrados. Usa orden cronológico de asistencias y prioriza el contrato elegible que termina primero, manteniendo la atribución anterior cuando los vencimientos coinciden y hay cupo. El cupo aplica `ceil(asistenciasPorSemana × duraciónContratada / 7)`; un cupo cero o nulo en un snapshot significa ilimitado. Un período anterior sin snapshot no acredita cupo: una asistencia afectada queda `PENDIENTE` salvo que pueda atribuirse a una cobertura comprobable. V12 no reclasifica ni atribuye asistencias previamente registradas al migrar.
+- Orden de bloqueo: alta con clave → intención N1.1 y replay → fila del socio → productos por ID ascendente. Reversión → fila estable del socio, si corresponde → fila del pago → productos por ID ascendente. El registro de asistencia, el cambio de DNI, la baja del socio y la asignación directa usan la misma fila del socio. La asignación directa no modifica contratos de terceros sin una confirmación y un pago al que vincular el historial del cambio.
+
+La aceptación experimental usa `AnulacionAsistenciaPostgresTest` para incidente A, reversiones, capacidad y rollback. Se comprueba con `pg_blocking_pids` la espera en seis cruces: dos anulaciones, renovación frente a anulación y los dos órdenes de asistencia frente a cada una. El estado final se lee desde conexiones independientes. `V12UpgradeTest` verifica la actualización desde V11, preservación de datos históricos, integridad del vínculo y cambio de DNI. El registro de la ejecución focalizada queda en `target/n13-final.log`.
+
+### Integración frontend N1.4
+
+Registrar pago y renovar en ficha consultan la vista previa antes de iniciar una compra y muestran fechas efectivas, pérdida de días y movimientos futuros. El comando confirmado se guarda completo en `sessionStorage`, incluida la confirmación de impacto. Un reintento sale del comando guardado; no recalcula fechas ni vuelve a consultar la vista previa. Un `409` con nuevo impacto descarta solo el intento rechazado y exige una confirmación posterior. Si el resultado sigue incierto, la intención se conserva. Los gastos mantienen su flujo existente.
+
+La ficha diferencia el estado de cobertura de cada contrato, el estado financiero de los pagos y la disponibilidad de asistencias. Muestra los días del período vigente y la cobertura continua por separado. El tablero ordena las alertas por el final de la cobertura continua. Las reversiones explican sus efectos y presentan los conflictos devueltos por el servidor sin ofrecer un mecanismo para forzarlos.
+
+| Decisión | Implementación y evidencia |
+|---|---|
+| D1 | Advertencia previa de pérdida de días; fecha personalizada con cobertura vigente en `MembresiasFrontendTest` (C). |
+| D2 | Vista previa de movimientos y rechazo de una confirmación obsoleta (C), con persistencia verificada por PostgreSQL. |
+| D3 | Eliminación desde Finanzas (A), actualización de cobertura e historial y conflicto visible al anular el reemplazo de C. |
+| D4 | Inicio predeterminado desde hoy, recuperación de cobertura y renovación anticipada desde ficha (B). |
+| D5 | Ambos indicadores en ficha, último día inclusivo en tablero, duración y brechas en `PagoDuracionPostgresTest` y `CoberturaTemporalTest`. |
+| D6 | Cupo y condiciones congeladas en ficha; visita reevaluada al recuperar cobertura (B). Los casos sin evidencia y las carreras de asistencia se ejercitan en `AnulacionAsistenciaPostgresTest`. |
+
+`MembresiasFrontendTest` pasó en Chromium headless a 1280×850 y 390×840, con fragmentos y módulos reales. Un relay local transmite las llamadas a MockMvc autenticado y al contexto protegido; no hay conexión a una aplicación externa. El escenario de respuesta truncada después del commit compara el comando original con su replay tras recargar. Se comprobaron el tablero, los flujos A/B/C, la renovación anticipada, el rechazo por impacto obsoleto y el conflicto histórico. El navegador no ejercita el login visual, un servidor externo, gráficos provenientes de CDN ni otros motores. La suite histórica no se adapta en N1.4; continúa excluida cuando requiere un arranque incompatible con la guardia o fixtures no aprobados para el laboratorio.
+
+Evidencia: `target/n14-navegador.log` y `target/n14-final.log`. `MembresiasFrontendTest` busca Chrome o Edge local (o el ejecutable indicado por `NEXO_TEST_BROWSER`); usa Node con WebSocket integrado. El smoke `NexoContextSmokeTest` se ejecuta con `-Dnexo.review.frontend=true` para incluir el transporte MockMvc con DOM simulado de los flujos de pago, renovación y gasto. La prueba de navegador complementa ese control; la revisión independiente N1.2–N1.4 se registra a continuación.
+
+#### Veredicto y resultados N1.2–N1.4
+
+La revisión independiente emitió **APPROVED** para el dominio integrado N1.2–N1.4 y para los cuatro hallazgos H1–H4, exclusivamente en el entorno experimental.
+
+| Verificación | Resultado |
+|---|---|
+| Regresión previa a las correcciones, incluido Chromium | 56 pruebas pasaron; 0 fallos, errores u omisiones (`target/n14-final.log`). |
+| Corrida final de correcciones H1–H4 | 13 pruebas pasaron; 0 fallos, errores u omisiones (`target/n14-correcciones-green.log`). |
+| Instalación y actualización | PostgreSQL descartable: instalación limpia V1–V12 y actualizaciones V9→V10, V10→V11 y V11→V12. V1–V10 permanecen sin cambios; V11–V12 son las versiones revisadas. |
+| Configuración externa heredada | `HostOverrideConfigurationTest` e `InheritedDbConfigurationTest` pasaron por separado con valores sintéticos (`target/n14-host-override.log`, `target/n14-db-inherited.log`). |
+| Recuperación en Node | `node src/test/js/financial-intent.test.mjs` pasó. |
+| Suites históricas | 15 clases con `@SpringBootTest` fuera del arranque protegido, no ejecutadas. No se cuentan como fallos ni como aprobadas. |
+
+| Hallazgo | Corrección y evidencia |
+|---|---|
+| H1 · Contrato compartido | Anular y eliminar devuelven HTTP 409 si otro pago no terminal referencia el mismo contrato. La comprobación ocurre bajo el bloqueo del socio y antes de cualquier escritura. Con el fixture del reviewer, una conexión independiente confirmó que ambos pagos, el contrato, el stock, la asistencia y el historial quedaron intactos; la interfaz muestra el motivo del rechazo. RED en `target/n14-revision-focal.log`. |
+| H2 · Intenciones idénticas | La interfaz ofrece Reintentar, Registrar una operación nueva independiente y Cancelar. Chromium comprobó que cancelar conserva la pendiente; registrar una nueva pide otra vista previa y confirmación, genera otra clave y crea otro contrato; y reintentar recupera el comando original sin volver a previsualizarlo. RED en `target/n14-h2-red.log`. |
+| H3 · Fecha comercial | Los filtros, contadores y cálculos de cobertura usan la fecha de `America/Argentina/Buenos_Aires`. Con una fecha distinta en la sesión PostgreSQL, el último día siguió contando como un día vigente en ficha, listado y tablero. RED en `target/n14-revision-focal.log`. |
+| H4 · Cobertura futura | Los socios con cobertura exclusivamente futura aparecen en Programados y en Todos, y quedan fuera de Vencidos y Sin membresía. El contador Todos usa el total real de la búsqueda, incluso con otro filtro seleccionado. RED en `target/n14-revision-focal.log`. |
+
+La revisión verificó el impacto y la reconfirmación en C; la identidad del replay y la atribución de asistencia en B; y la atomicidad de la reversión de A frente a renovaciones y asistencias concurrentes. La cobertura del navegador se limita a Chromium headless con relay local; algunos toques emulados usan activación del elemento tras verificar que es alcanzable.
+
+Limitaciones residuales:
+
+- La aprobación es experimental: no hay validación productiva, equivalencia con producción ni autorización de despliegue.
+- La corrida corregida es focalizada (13 pruebas) sobre PostgreSQL descartable y Chromium headless local; la regresión completa de 56 pruebas es anterior a las correcciones H1–H4.
+- Las 15 suites históricas con `@SpringBootTest` siguen fuera del arranque protegido; no se adaptaron ni se ejecutaron y no se cuentan como aprobadas.
+- V11 tolera el `NULL` histórico de `Socio.activo` en lectura, pero no repara filas ni infiere vigencia; no está demostrado que existan tales filas en producción.
+- `sessionStorage` se limita a la misma pestaña y puede perderse al cerrarla; no sincroniza dispositivos ni otras pestañas.
+- La prueba de navegador no ejercita login visual, servidor externo, gráficos por CDN ni otros motores.
+
 ## Decisiones para cliente
 
 | Tema | Ejemplo | Recomendación para deliberación |
@@ -51,4 +118,4 @@ Cada operación que escribe o depende de cobertura debe adquirir primero un bloq
 | Duración y días restantes | Inicio día 1, plan de 30 días | Definir fecha final inclusiva o intervalo semiabierto; aplicar la misma convención a UI, SQL y servicios. |
 | Condiciones congeladas | Cambia el catálogo tras un pago | Conservar precio, duración y condiciones acordadas por período; definir qué excepciones permiten cambios posteriores. |
 
-Estas recomendaciones no son reglas aprobadas. CON-H7 está cerrado solo en el alcance experimental descrito; quedan por caracterizar días restantes, agregados financieros, H6 y los escenarios de reversión concurrente aún no demostrados.
+Esta tabla conserva recomendaciones históricas, anteriores a la aprobación de D1–D6, y no sustituye esas decisiones. CON-H7, N1.1 y el dominio integrado N1.2–N1.4 permanecen cerrados en el alcance experimental descrito, incluidos H1–H4. No existe aprobación productiva ni autorización de despliegue.

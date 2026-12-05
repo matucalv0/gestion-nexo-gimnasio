@@ -225,7 +225,7 @@ function renderDetalle(detallePagos) {
           const tipo = d.idProducto ? "Producto" : "Membresía";
           const nombre = d.idProducto
             ? productosMap[d.idProducto] || "Desconocido"
-            : membresiasMap[d.idMembresia] || "Desconocida";
+            : d.nombre || membresiasMap[d.idMembresia] || "Desconocida";
 
           return `
           <div class="detail-item flex justify-between items-center p-4 rounded border border-[#222] bg-[#111]">

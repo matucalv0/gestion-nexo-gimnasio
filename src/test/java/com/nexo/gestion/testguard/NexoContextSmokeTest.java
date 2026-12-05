@@ -24,9 +24,9 @@ class NexoContextSmokeTest {
             }
             var flyway = Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load();
-            assertEquals(10, flyway.migrate().migrationsExecuted);
+            assertEquals(12, flyway.migrate().migrationsExecuted);
             assertTrue(flyway.validateWithResult().validationSuccessful);
-            System.out.println("N06A_FLYWAY_VALIDATED=V1-V10");
+            System.out.println("N06A_FLYWAY_VALIDATED=V1-V12");
 
             var filter = new RateLimitFilter();
             filter.destroy();
@@ -366,6 +366,11 @@ class NexoContextSmokeTest {
 
     private static com.nexo.gestion.dto.PagoDTO payment(com.nexo.gestion.services.PagoService service,
             String dni, String key, java.time.LocalDate start) {
+        return payment(service, dni, key, start, false);
+    }
+
+    private static com.nexo.gestion.dto.PagoDTO payment(com.nexo.gestion.services.PagoService service,
+            String dni, String key, java.time.LocalDate start, boolean confirmar) {
         var line = new com.nexo.gestion.dto.DetallePagoCreateDTO(1, null, null, null, 9001);
         var dto = new com.nexo.gestion.dto.PagoCreateDTO(com.nexo.gestion.entity.EstadoPago.PAGADO,
                 dni, 9001, "99999999", java.util.List.of(line));
@@ -374,7 +379,10 @@ class NexoContextSmokeTest {
         var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
         var previous = security.getAuthentication();
         security.setAuthentication(testAuthentication(100L, "synthetic-operator"));
-        try { return service.crearPago(dto); }
+        try {
+            if (confirmar) dto.setConfirmacionImpacto(service.previsualizarCobertura(dto).token());
+            return service.crearPago(dto);
+        }
         finally { security.setAuthentication(previous); }
     }
 
@@ -448,7 +456,7 @@ class NexoContextSmokeTest {
         payment(service, "90000003", "c1", null);
         var requested = java.time.LocalDate.now().plusDays(5);
         System.out.println("N06_CHARACTERIZATION=C_REQUESTED|" + requested);
-        var firstC = payment(service, "90000003", "c2", requested);
+        var firstC = payment(service, "90000003", "c2", requested, true);
         snapshot(ds, "C_AFTER", "90000003");
         var conflict = assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 () -> payment(service, "90000003", "c2", requested.plusDays(7)));
@@ -479,9 +487,9 @@ class NexoContextSmokeTest {
             assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS));
         }
         snapshot(ds, "H5_AFTER", "90000003");
-        var terminalReplay = payment(service, "90000003", "c2", requested);
-        assertEquals(firstC.idPago(), terminalReplay.idPago());
-        assertEquals(com.nexo.gestion.entity.EstadoPago.ANULADO, terminalReplay.estado());
+        var terminalReplay = payment(service, "90000001", "a2", null);
+        assertEquals(duplicate.idPago(), terminalReplay.idPago());
+        assertEquals(com.nexo.gestion.entity.EstadoPago.ELIMINADO, terminalReplay.estado());
         try (var c = ds.getConnection(); var s = c.createStatement()) {
             s.executeUpdate("INSERT INTO pago(id_mediopago,dni_empleado,estado,monto,idempotency_key) " +
                     "VALUES (9001,'99999999','PAGADO',1,'legacy-payment-key')");

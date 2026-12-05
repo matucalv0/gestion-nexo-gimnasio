@@ -8,6 +8,8 @@ public record SocioPorVencerDTO(
     String telefono,
     String nombreMembresia,
     LocalDate fechaVencimiento,
-    Integer diasRestantes
+    Integer diasRestantes,
+    Integer diasCoberturaContinua,
+    LocalDate finCoberturaContinua
 ) {}
 

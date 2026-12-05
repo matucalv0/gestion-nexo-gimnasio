@@ -24,7 +24,7 @@ export const Alerta = {
                     .animate-slide-up { animation: slide-up 0.3s ease-out forwards; }
                     .animate-fade-out { animation: fade-out 0.3s ease-out forwards; }
                     .animate-scale-up { animation: scale-up 0.2s ease-out forwards; }
-                    #notification-container > * { pointer-events: auto; }
+                    #notification-container button { pointer-events: auto; }
                 `;
         document.head.appendChild(style);
       }

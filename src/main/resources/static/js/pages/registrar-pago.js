@@ -3,7 +3,7 @@ import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { renderTabla } from "../ui/tabla.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
-import { beginFinancialIntent, completeFinancialIntent, offerPendingFinancialIntents } from "../utils/financial-intent.js";
+import { ajustarFechaPersonalizada, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura } from "../utils/pago-cobertura.js";
 
 checkAuth();
 
@@ -13,23 +13,14 @@ let productosCache = [];
 let membresiasCache = [];
 let descuentosCache = [];
 let socioSeleccionado = null;
-let vencimientoInfo = null; // { ultimoVencimiento, vigente }
 let isSubmitting = false;
-
-function generarUUID() {
-  if (window.crypto && window.crypto.randomUUID) {
-    return window.crypto.randomUUID();
-  }
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
+let montada = false;
 
 /* ================== INIT ================== */
 export async function init() {
-  await offerPendingFinancialIntents("pago", "/pagos", authFetch, Alerta);
+  montada = true;
+  await recuperarPagosPendientes("pago", authFetch, Alerta, document.getElementById("impactoPago"));
+  if (!montada) return;
   // Cargar datos en paralelo para mayor velocidad
   await Promise.all([
     cargarMediosPago(),
@@ -38,6 +29,7 @@ export async function init() {
     cargarEmpleados(),
     cargarDescuentos(),
   ]);
+  if (!montada) return;
   const btnLogout = document.getElementById("btnLogout");
 
   const params = getRouteParams();
@@ -59,23 +51,13 @@ export async function init() {
   }
   pagoForm.addEventListener("submit", registrarPago);
 
-  const radiosFechaInicio = document.querySelectorAll(
-    'input[name="fechaInicio"]',
-  );
-  radiosFechaInicio.forEach((radio) => {
-    radio.addEventListener("change", () => {
-      const customContainer = document.getElementById("fechaCustomContainer");
-      if (customContainer) {
-        customContainer.classList.toggle("hidden", radio.value !== "otro");
-      }
-      evaluarWarningAsistencias();
-    });
+  document.getElementById("modalidadPago")?.addEventListener("change", () => {
+    document.getElementById("impactoPago").hidden = true;
+    actualizarVisibilidadFechaInicio();
   });
-
-  const inputFechaCustom = document.getElementById("fechaCustom");
-  if (inputFechaCustom) {
-    inputFechaCustom.addEventListener("change", evaluarWarningAsistencias);
-  }
+  document.getElementById("fechaCustom")?.addEventListener("change", () => {
+    document.getElementById("impactoPago").hidden = true;
+  });
 
   buscarSocio.addEventListener("input", buscarSocioHandler);
 
@@ -96,13 +78,7 @@ export async function init() {
   document.getElementById("btnLogout")?.addEventListener("click", logout);
 
   // Atajos de teclado
-  document.addEventListener("keydown", (e) => {
-    // Ctrl+Enter = Registrar pago
-    if (e.ctrlKey && e.key === "Enter") {
-      e.preventDefault();
-      pagoForm.dispatchEvent(new Event("submit"));
-    }
-  });
+  document.addEventListener("keydown", atajoRegistrarPago);
 
   onTipoDetalleChange();
 
@@ -116,23 +92,34 @@ export async function init() {
 }
 
 export function destroy() {
-  // Limpiar timers o cache visual si fuera necesario
+  montada = false;
+  document.removeEventListener("keydown", atajoRegistrarPago);
+}
+
+function atajoRegistrarPago(e) {
+  if (e.ctrlKey && e.key === "Enter" && !e.repeat) {
+    e.preventDefault();
+    document.getElementById("pagoForm")?.requestSubmit();
+  }
 }
 
 async function preseleccionarSocioDesdeFicha(dni) {
   const res = await authFetch(`/socios/${dni}`);
   if (!res.ok) return;
 
-  socioSeleccionado = await res.json();
+  const socio = await res.json();
+  if (!montada) return;
+  socioSeleccionado = socio;
   buscarSocio.value = `${socioSeleccionado.nombre} (${socioSeleccionado.dni})`;
   buscarSocio.disabled = true;
-  await consultarUltimoVencimiento(dni);
+  elegirModalidadInicial();
 }
 
 /* ================== CARGAS ================== */
 async function cargarMediosPago() {
   const res = await authFetch("/mediosdepago");
   const data = await res.json();
+  if (!montada) return;
   medioPago.innerHTML = `<option value="">Seleccione...</option>`;
   data.forEach((mp, index) => {
     const selected = index === 0 ? "selected" : ""; // Seleccionar el primero (generalmente Efectivo)
@@ -143,6 +130,7 @@ async function cargarMediosPago() {
 async function cargarProductos() {
   const res = await authFetch("/productos");
   productosCache = await res.json();
+  if (!montada) return;
   producto.innerHTML = `<option value="">Seleccione...</option>`;
   productosCache.forEach(
     (p) =>
@@ -153,6 +141,7 @@ async function cargarProductos() {
 async function cargarMembresias() {
   const res = await authFetch("/membresias");
   membresiasCache = await res.json();
+  if (!montada) return;
   membresia.innerHTML = `<option value="">Seleccione...</option>`;
   membresiasCache.forEach(
     (m) =>
@@ -163,6 +152,7 @@ async function cargarMembresias() {
 async function cargarEmpleados() {
   const res = await authFetch("/empleados");
   const data = await res.json();
+  if (!montada) return;
   empleado.innerHTML = `<option value="">Seleccione...</option>`;
   let primeroSeleccionado = false;
   data.forEach((e) => {
@@ -182,6 +172,7 @@ async function cargarDescuentos() {
     const res = await authFetch("/descuentos/activos");
     if (res.ok) {
       descuentosCache = await res.json();
+      if (!montada) return;
       descuentoSelect.innerHTML = `<option value="">Ninguno</option>`;
       descuentosCache.forEach((d) => {
         descuentoSelect.innerHTML += `<option value="${d.idDescuento}">${d.nombre} (${d.porcentaje}%)</option>`;
@@ -197,6 +188,7 @@ async function buscarSocioHandler() {
   const q = buscarSocio.value.trim();
 
   socioSeleccionado = null;
+  actualizarVisibilidadFechaInicio();
 
   if (q.length < 2) {
     resultadosSocio.classList.add("hidden");
@@ -206,6 +198,7 @@ async function buscarSocioHandler() {
 
   const res = await authFetch(`/socios/search?q=${encodeURIComponent(q)}`);
   const socios = await res.json();
+  if (!montada || buscarSocio.value.trim() !== q) return;
 
   resultadosSocio.innerHTML = "";
 
@@ -219,7 +212,8 @@ async function buscarSocioHandler() {
       socioSeleccionado = s;
       buscarSocio.value = `${s.nombre} (${s.dni})`;
       resultadosSocio.classList.add("hidden");
-      consultarUltimoVencimiento(s.dni);
+      document.getElementById("impactoPago").hidden = true;
+      elegirModalidadInicial();
     });
 
     resultadosSocio.appendChild(li);
@@ -405,6 +399,7 @@ function renderDetalles() {
     });
   }
   calcularTotales();
+  actualizarVisibilidadFechaInicio();
 }
 
 function calcularTotales() {
@@ -584,20 +579,7 @@ async function registrarPago(e) {
   e.preventDefault();
 
   if (isSubmitting) return;
-
-  // Validate custom date if 'otro' is selected
-  const grupoFecha = document.getElementById("fechaInicioGroup");
-  if (grupoFecha && !grupoFecha.classList.contains("hidden")) {
-    const seleccionFecha = document.querySelector(
-      'input[name="fechaInicio"]:checked',
-    )?.value;
-    if (seleccionFecha === "otro") {
-      const customDate = document.getElementById("fechaCustom")?.value;
-      if (!customDate) {
-        return Alerta.warning("Seleccione una fecha de inicio personalizada");
-      }
-    }
-  }
+  const formulario = document.getElementById("pagoForm");
 
   // Auto-agregar detalle pendiente del formulario si hay algo seleccionado
   const tipo = tipoDetalle.value;
@@ -625,6 +607,12 @@ async function registrarPago(e) {
   const tieneMembresia = detalles.some((d) => d.idMembresia != null);
   if (tieneMembresia && !socioSeleccionado) {
     return Alerta.warning("Seleccioná un socio antes de registrar un pago de membresía");
+  }
+  const modalidadInicio = tieneMembresia
+    ? document.getElementById("modalidadPago").value || modalidadPredeterminada(socioSeleccionado) : null;
+  const fechaInicioMembresia = modalidadInicio === "PERSONALIZADA" ? document.getElementById("fechaCustom").value : null;
+  if (modalidadInicio === "PERSONALIZADA" && !fechaInicioMembresia) {
+    return Alerta.warning("Seleccioná una fecha de inicio personalizada.");
   }
 
   if (!medioPago.value) return Alerta.warning("Seleccione un medio de pago");
@@ -654,37 +642,23 @@ async function registrarPago(e) {
     idDescuento: document.getElementById("descuento").value
       ? Number(document.getElementById("descuento").value)
       : null,
-    fechaInicioMembresia: obtenerFechaInicioSeleccionada(),
-    detalles,
+    fechaInicioMembresia,
+    detalles: detalles.map(detalle => ({ ...detalle })),
   };
+  if (tieneMembresia) data.modalidadInicio = modalidadInicio;
 
   try {
-    const key = beginFinancialIntent("pago", data);
-    if (!key) return;
-    data.idempotencyKey = key;
-    const res = await authFetch("/pagos", {
-      method: "POST",
-      body: JSON.stringify(data),
+    const resultado = await registrarPagoConCobertura({
+      slot: "pago", comando: data, transport: authFetch, alertas: Alerta, panel: document.getElementById("impactoPago"),
     });
-
-    if (!res.ok) {
-      let mensaje = "Error al registrar pago";
-      try {
-        const error = await res.json();
-        mensaje = error.message || mensaje;
-      } catch {}
-      return Alerta.error(mensaje);
-    }
-
-    const resultado = await res.json();
-    completeFinancialIntent("pago", key);
+    if (!resultado) return;
     if (resultado.estado === "ANULADO" || resultado.estado === "ELIMINADO")
       Alerta.warning(`La operación ya existía y el pago está ${resultado.estado.toLowerCase()}.`);
     else Alerta.success("Pago registrado correctamente");
+    if (formulario?.isConnected === false) return;
 
     detalles = [];
     socioSeleccionado = null;
-    vencimientoInfo = null;
     buscarSocio.value = "";
     buscarSocio.disabled = false;
     resultadosSocio.innerHTML = "";
@@ -709,167 +683,18 @@ async function registrarPago(e) {
 }
 
 /* ================== FECHA INICIO MEMBRESÍA ================== */
-async function consultarUltimoVencimiento(dni) {
-  try {
-    const res = await authFetch(`/socios/${dni}/ultimo-vencimiento`);
-    if (!res.ok) {
-      vencimientoInfo = null;
-      actualizarVisibilidadFechaInicio();
-      return;
-    }
-    vencimientoInfo = await res.json();
-    actualizarVisibilidadFechaInicio();
-  } catch {
-    vencimientoInfo = null;
-    actualizarVisibilidadFechaInicio();
-  }
+function elegirModalidadInicial() {
+  document.getElementById("modalidadPago").value = modalidadPredeterminada(socioSeleccionado);
+  document.getElementById("fechaCustom").value = "";
+  actualizarVisibilidadFechaInicio();
 }
 
 function actualizarVisibilidadFechaInicio() {
   const grupo = document.getElementById("fechaInicioGroup");
   if (!grupo) return;
-
-  // Mostrar solo si: tipo MEMBRESIA + socio seleccionado + (membresía vencida o socio nuevo sin membresías)
-  const esVencida =
-    vencimientoInfo &&
-    !vencimientoInfo.vigente &&
-    vencimientoInfo.ultimoVencimiento;
-  const esNuevo =
-    vencimientoInfo &&
-    !vencimientoInfo.vigente &&
-    !vencimientoInfo.ultimoVencimiento;
-
-  const mostrar =
-    tipoDetalle.value === "MEMBRESIA" &&
-    socioSeleccionado &&
-    (esVencida || esNuevo);
-
-  if (mostrar) {
-    const radioVencimiento = document.querySelector(
-      'input[name="fechaInicio"][value="vencimiento"]',
-    );
-    const radioHoy = document.querySelector(
-      'input[name="fechaInicio"][value="hoy"]',
-    );
-    const labelVencimiento = radioVencimiento?.closest("label");
-    const customContainer = document.getElementById("fechaCustomContainer");
-    const inputCustom = document.getElementById("fechaCustom");
-
-    const hoy = new Date();
-    document.getElementById("lblFechaHoy").textContent = formatearFecha(hoy);
-
-    if (esVencida) {
-      // Socio con membresía vencida: mostrar las 3 opciones
-      const fechaVenc = new Date(
-        vencimientoInfo.ultimoVencimiento + "T00:00:00",
-      );
-      const fechaInicioDesdeVenc = new Date(fechaVenc);
-      fechaInicioDesdeVenc.setDate(fechaInicioDesdeVenc.getDate() + 1);
-
-      document.getElementById("lblFechaVencimiento").textContent =
-        formatearFecha(fechaInicioDesdeVenc);
-      if (labelVencimiento) labelVencimiento.classList.remove("hidden");
-      if (radioVencimiento) radioVencimiento.checked = true;
-    } else {
-      // Socio nuevo: ocultar opción de vencimiento y seleccionar 'hoy' por defecto
-      const lblVenc = document.getElementById("lblFechaVencimiento");
-      if (lblVenc) lblVenc.textContent = "";
-      if (labelVencimiento) labelVencimiento.classList.add("hidden");
-      if (radioHoy) radioHoy.checked = true;
-    }
-
-    // Reset UI for 'otro' option
-    if (customContainer) customContainer.classList.add("hidden");
-    if (inputCustom) inputCustom.value = "";
-
-    grupo.classList.remove("hidden");
-    evaluarWarningAsistencias();
-  } else {
-    const lblVenc = document.getElementById("lblFechaVencimiento");
-    if (lblVenc) lblVenc.textContent = "";
-    const lblHoy = document.getElementById("lblFechaHoy");
-    if (lblHoy) lblHoy.textContent = "";
-    grupo.classList.add("hidden");
-    ocultarWarningAsistencias();
-  }
-}
-
-function obtenerFechaInicioSeleccionada() {
-  const grupo = document.getElementById("fechaInicioGroup");
-  if (!grupo || grupo.classList.contains("hidden")) return null;
-
-  const seleccion = document.querySelector(
-    'input[name="fechaInicio"]:checked',
-  )?.value;
-  if (!seleccion) return null;
-
-  if (seleccion === "vencimiento" && vencimientoInfo?.ultimoVencimiento) {
-    // Día siguiente al último vencimiento
-    const fechaVenc = new Date(vencimientoInfo.ultimoVencimiento + "T00:00:00");
-    fechaVenc.setDate(fechaVenc.getDate() + 1);
-    return fechaVenc.toISOString().split("T")[0]; // yyyy-mm-dd
-  } else if (
-    seleccion === "hoy" ||
-    (seleccion === "vencimiento" && !vencimientoInfo?.ultimoVencimiento)
-  ) {
-    // Fallback de seguridad si seleccionó vencimiento pero no tiene uno (socios nuevos)
-    return new Date().toISOString().split("T")[0];
-  } else if (seleccion === "otro") {
-    const custom = document.getElementById("fechaCustom")?.value;
-    return custom ? custom : null;
-  }
-  return null;
-}
-
-/* ================== WARNING ASISTENCIAS PENDIENTES ================== */
-function evaluarWarningAsistencias() {
-  const warningDiv = document.getElementById("warningAsistenciasPendientes");
-  const warningTexto = document.getElementById(
-    "warningAsistenciasPendientesTexto",
-  );
-  if (!warningDiv || !warningTexto) return;
-
-  // Solo evaluar si hay asistencias pendientes
-  if (
-    !vencimientoInfo ||
-    !vencimientoInfo.asistenciasPendientes ||
-    vencimientoInfo.asistenciasPendientes === 0
-  ) {
-    warningDiv.classList.add("hidden");
-    return;
-  }
-
-  const fechaInicioElegida = obtenerFechaInicioSeleccionada();
-  if (!fechaInicioElegida) {
-    warningDiv.classList.add("hidden");
-    return;
-  }
-
-  const primeraAsistencia = vencimientoInfo.primeraAsistenciaPendiente;
-  if (!primeraAsistencia) {
-    warningDiv.classList.add("hidden");
-    return;
-  }
-
-  // Comparar: si la fecha de inicio elegida es posterior a la primera asistencia pendiente
-  if (fechaInicioElegida > primeraAsistencia) {
-    const fechaPendiente = new Date(primeraAsistencia + "T00:00:00");
-    const cantPendientes = vencimientoInfo.asistenciasPendientes;
-    warningTexto.textContent = `Hay ${cantPendientes} asistencia${cantPendientes > 1 ? "s" : ""} pendiente${cantPendientes > 1 ? "s" : ""} (la más antigua del ${formatearFecha(fechaPendiente)}) que no serán cubiertas con esta fecha de inicio.`;
-    warningDiv.classList.remove("hidden");
-  } else {
-    warningDiv.classList.add("hidden");
-  }
-}
-
-function ocultarWarningAsistencias() {
-  const warningDiv = document.getElementById("warningAsistenciasPendientes");
-  if (warningDiv) warningDiv.classList.add("hidden");
-}
-
-function formatearFecha(date) {
-  const dd = String(date.getDate()).padStart(2, "0");
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const yyyy = date.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+  const tieneMembresia = tipoDetalle.value === "MEMBRESIA" || detalles.some(d => d.idMembresia != null);
+  const mostrar = Boolean(socioSeleccionado && tieneMembresia);
+  grupo.classList.toggle("hidden", !mostrar);
+  ajustarFechaPersonalizada(mostrar ? document.getElementById("modalidadPago").value : null,
+    document.getElementById("fechaCustom"));
 }

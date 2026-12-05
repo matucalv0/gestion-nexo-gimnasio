@@ -18,11 +18,16 @@ export function beginFinancialIntent(slot, command) {
       return null;
     }
   }
+  return createFinancialIntent(slot, command);
+}
+
+export function createFinancialIntent(slot, command) {
   if (!window.crypto?.randomUUID) {
     throw new Error("No se puede generar una identidad segura para esta operación");
   }
   const key = window.crypto.randomUUID();
-  pending.push({ key, command: serialized });
+  const pending = pendingFinancialIntents(slot);
+  pending.push({ key, command: JSON.stringify(command) });
   sessionStorage.setItem(storageKey(slot), JSON.stringify(pending));
   return key;
 }
@@ -33,20 +38,23 @@ export function completeFinancialIntent(slot, key) {
   else sessionStorage.removeItem(storageKey(slot));
 }
 
-export async function offerPendingFinancialIntents(slot, endpoint, transport, alerts) {
+export async function offerPendingFinancialIntents(slot, endpoint, transport, alerts, onReject) {
   for (const entry of pendingFinancialIntents(slot)) {
-    if (!window.confirm(`Hay una operación pendiente (${entry.key}). ¿Reintentar su comando original?`)) continue;
     try {
       const command = JSON.parse(entry.command);
+      const descripcion = endpoint === "/pagos" && command.dniSocio ? ` para el socio ${command.dniSocio}` : "";
+      if (!window.confirm(`Hay una operación pendiente${descripcion}. ¿Reintentar la operación original?`)) continue;
       const response = await transport(endpoint, {
         method: "POST",
         body: JSON.stringify({ ...command, idempotencyKey: entry.key }),
       });
       if (!response.ok) {
-        alerts.error(`No se pudo resolver la operación pendiente (HTTP ${response.status}). Se conserva para revisión.`);
+        if (await onReject?.(response, entry.key)) continue;
+        alerts.error("No se pudo resolver la operación pendiente. Se conserva para revisión.");
         continue;
       }
       const result = await response.json();
+      if (endpoint === "/pagos" && result?.idPago == null) throw new Error("Respuesta de pago incompleta");
       completeFinancialIntent(slot, entry.key);
       alerts.success(`Operación pendiente resuelta. Estado: ${result.estado ?? (result.activo === false ? "eliminada" : "registrada")}.`);
     } catch {

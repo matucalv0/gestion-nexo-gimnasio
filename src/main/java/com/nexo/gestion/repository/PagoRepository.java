@@ -4,8 +4,10 @@ import com.nexo.gestion.dto.PagoPorFechaDTO;
 import com.nexo.gestion.dto.PlanMasVendidoMesDTO;
 import com.nexo.gestion.dto.ProductoMasVendidoMesDTO;
 import com.nexo.gestion.entity.Pago;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -15,9 +17,29 @@ import java.util.List;
 import java.util.Optional;
 
 public interface PagoRepository extends JpaRepository<Pago, Integer> {
+    @Query(value = "SELECT s.identidad_cobertura FROM pago p JOIN socio s ON s.dni=p.dni_socio WHERE p.id_pago=:id",
+            nativeQuery = true)
+    Optional<Long> identidadSocioDelPago(int id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Pago p WHERE p.idPago=:id")
+    Optional<Pago> bloquearPago(int id);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM detalle_pago d JOIN pago p ON p.id_pago = d.id_pago
+                WHERE d.id_sm = :idContrato AND p.id_pago <> :idPago
+                  AND p.estado NOT IN ('ANULADO', 'ELIMINADO')
+            )
+            """, nativeQuery = true)
+    boolean existeOtroPagoNoTerminal(int idContrato, int idPago);
+
+    @Query(value = "SELECT DISTINCT id_producto FROM detalle_pago WHERE id_pago=:id AND id_producto IS NOT NULL",
+            nativeQuery = true)
+    List<Integer> productosDelPago(int id);
     @Query(value = "SELECT SUM(D.SUBTOTAL) FROM DETALLE_PAGO D WHERE D.ID_PAGO = :idPago",  nativeQuery = true)
     BigDecimal sumarSubtotales(@Param("idPago") Integer id_pago);
-    @Query(value = "SELECT * FROM PAGO P WHERE P.DNI_SOCIO = :dni AND P.ESTADO NOT IN ('ELIMINADO', 'ANULADO') ORDER BY P.FECHA DESC", nativeQuery = true)
+    @Query(value = "SELECT * FROM PAGO P WHERE P.DNI_SOCIO = :dni ORDER BY P.FECHA DESC NULLS LAST, P.ID_PAGO DESC", nativeQuery = true)
     List<Pago> buscarPagosPorSocio(@Param("dni") String dni);
     @Query("SELECT new com.nexo.gestion.dto.PagoPorFechaDTO(p.fecha, SUM(p.monto)) " +
             "FROM Pago p " +

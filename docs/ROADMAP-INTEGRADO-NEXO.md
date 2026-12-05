@@ -1,10 +1,10 @@
 # Roadmap integrado de estabilización Nexo
 
-> **Estado vigente:** CON-H7 y N1.1 backend, frontend y general están **APPROVED exclusivamente en el entorno experimental**. La revisión independiente fue aceptada por el usuario. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
+> **Estado vigente:** CON-H7 y N1.1 backend, frontend y general están **APPROVED exclusivamente en el entorno experimental**. El dominio integrado N1.2–N1.4 y los hallazgos H1–H4 también están **APPROVED en el mismo alcance experimental**, según la revisión independiente aceptada por el usuario. D1–D6 quedan implementadas y verificadas en ese alcance. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
 
 ## Estado y límites
 
-N0 general conserva pendientes de reconciliación; su estado no impide la aceptación experimental acotada de CON-H7 y N1.1. El resto de N1 y las reglas comerciales de membresías no quedan aprobados por ese cierre. `AUDITORIA-CONCURRENCIA.md` conserva sus IDs H1–H10: aquí se nombran `CON-H1`–`CON-H10`. La correspondencia `MEM-H1`–`MEM-H11` fue aportada por el usuario como **referencia secundaria**, no se recuperó el documento original. Ningún otro hallazgo queda cerrado por proximidad.
+N0 general conserva pendientes de reconciliación; su estado no impide la aceptación experimental acotada de CON-H7 y N1.1. Ese cierre no aprobaba por sí mismo el resto de N1; N1.2–N1.4 recibieron después su propia revisión y aprobación experimental. Las áreas de N1 no incluidas en ese dominio siguen sin aprobación. `AUDITORIA-CONCURRENCIA.md` conserva sus IDs H1–H10: aquí se nombran `CON-H1`–`CON-H10`. La correspondencia `MEM-H1`–`MEM-H11` fue aportada por el usuario como **referencia secundaria**, no se recuperó el documento original. Ningún otro hallazgo queda cerrado por proximidad.
 
 ### Cierre experimental y próximo trabajo
 
@@ -14,9 +14,34 @@ N0 general conserva pendientes de reconciliación; su estado no impide la acepta
 | N1.1 backend | Aprobado: identidad por comando y actor, replay, conflicto, concurrencia, rollback y migración V9→V10 en PostgreSQL descartable. |
 | N1.1 frontend | Aprobado para los tres flujos ante pérdida de respuesta tras commit, mediante módulos reales con DOM simulado y transporte MockMvc, no navegador completo. `n11-independent-frontend-final.log`. |
 | Limitaciones | `sessionStorage` se limita a la misma pestaña y puede perderse al cerrarla; no hay validación ni equivalencia productiva. |
-| Próximo trabajo de membresías | Investigar la posible incompatibilidad de `Socio.activo` primitivo con valores históricos SQL `NULL`. Un fixture sintético demostró el fallo de hidratación; **no se ha demostrado que existan tales filas en producción**. No consultar producción ni modificar datos sin autorización. |
+| N1.2 · Renovaciones y cobertura contractual | Aprobado en alcance experimental: D1, D2, D4, D5, D6.2 y serialización de renovaciones (CON-H4). V11 conserva el `NULL` histórico de `Socio.activo`; la lectura tolera ese valor sin inferir vigencia ni reparar filas. |
+| N1.3 · Reconstrucción y asistencia | Aprobado en alcance experimental: D3 y D6.1. El incidente A, la conservación contractual y las esperas reales de bloqueo CON-H5/H6 se ejercitaron en PostgreSQL protegido. V12 atribuye asistencias sin rellenar registros históricos. |
+| N1.4 · Integración frontend | Aprobado en alcance experimental: Chromium verificó A/B/C y la recuperación exacta de pagos; pasaron 56 pruebas de regresión y dos controles de guardia con configuración sintética. La [evidencia consolidada](specs/n1-identidad-y-membresias.md#veredicto-y-resultados-n12n14) reúne N1.2–N1.4. |
+| H1–H4 · Hallazgos de revisión | Cerrados en alcance experimental: contrato compartido (H1), intenciones idénticas (H2), fecha comercial (H3) y cobertura futura (H4). La corrida final pasó 13 pruebas focalizadas, sin fallos ni omisiones. |
 
-La especificación vigente y sus límites están en `repositorio-antiguo/docs/specs/n1-identidad-y-membresias.md`. El roadmap reside fuera del repositorio candidato y no se incluirá en un commit de este sin una decisión explícita sobre su ubicación.
+La especificación vigente y sus límites están en `docs/specs/n1-identidad-y-membresias.md`. Este roadmap está versionado en `docs/ROADMAP-INTEGRADO-NEXO.md`.
+
+### Cierre N1.2–N1.4 y hallazgos H1–H4
+
+La revisión independiente emitió **APPROVED** para el dominio integrado N1.2–N1.4 y para los cuatro hallazgos, exclusivamente en el entorno experimental:
+
+| Hallazgo | Cierre verificado |
+|---|---|
+| H1 · Contrato compartido | Anular o eliminar devuelve HTTP 409 si otro pago no terminal referencia el mismo contrato; la comprobación ocurre bajo el bloqueo del socio y antes de escribir. Una conexión independiente confirmó que pagos, contrato, stock, asistencia e historial quedaron intactos. |
+| H2 · Intenciones idénticas | La interfaz permite reintentar el comando original, registrar una operación nueva independiente o cancelar. Cancelar conserva la pendiente; la operación nueva exige otra vista previa y confirmación, usa otra clave y crea otro contrato; el reintento no vuelve a previsualizar. |
+| H3 · Fecha comercial | Filtros, contadores y cálculos de cobertura usan la fecha de `America/Argentina/Buenos_Aires`. Con otra fecha en la sesión PostgreSQL, el último día siguió contando como un día vigente en ficha, listado y tablero. |
+| H4 · Cobertura futura | Los socios con cobertura exclusivamente futura aparecen en Programados y en Todos, y quedan fuera de Vencidos y Sin membresía; el contador Todos usa el total real de la búsqueda. |
+
+Evidencia: `target/n14-revision-focal.log` (RED de H1, H3 y H4), `target/n14-h2-red.log` (RED de H2) y `target/n14-correcciones-green.log` (13 pruebas, 0 fallos, 0 errores, 0 omisiones). La regresión previa a las correcciones fue `target/n14-final.log` (56 pruebas verdes).
+
+Limitaciones residuales:
+
+- La aprobación es experimental: no hay validación productiva, equivalencia con producción ni autorización de despliegue.
+- La evidencia corregida es focalizada (13 pruebas) sobre PostgreSQL descartable y Chromium headless local; la regresión completa de 56 pruebas es anterior a las correcciones H1–H4.
+- Las 15 suites históricas con `@SpringBootTest` permanecen fuera del arranque protegido; no se adaptaron ni se ejecutaron y no se cuentan como aprobadas.
+- V11 tolera el `NULL` histórico de `Socio.activo` en lectura, pero no repara filas ni infiere vigencia; no está demostrado que existan tales filas en producción.
+- `sessionStorage` sigue limitado a la misma pestaña y puede perderse al cerrarla; no hay sincronización entre dispositivos.
+- La cobertura de navegador se limita a Chromium headless con relay local; no ejercita login visual, servidor externo, gráficos por CDN ni otros motores.
 
 ### Evidencia histórica anterior a N1.1
 
@@ -49,7 +74,7 @@ La especificación vigente y sus límites están en `repositorio-antiguo/docs/sp
 4. Cupos históricos versus catálogo mutable, estados de membresía con vencimiento nulo, precio/descuento y reporte financiero.
 5. Respuesta y retención de clave tras anulación/eliminación; compatibilidad con clientes antiguos.
 
-Para membresías, las técnicas de serialización y políticas comerciales siguen siendo **propuestas por evaluar**; la implementación experimental de identidad financiera N1.1 ya fue revisada y aprobada en el alcance indicado arriba.
+Las decisiones comerciales D1–D6 fueron aprobadas posteriormente. N1.2–N1.4 las implementan y quedaron aprobadas en alcance experimental, incluidos H1–H4. Los puntos de esta sección se conservan como antecedentes.
 
 ### Preparación histórica de N0.6
 
