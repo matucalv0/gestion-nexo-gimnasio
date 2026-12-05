@@ -169,6 +169,20 @@ public class PagoService {
     @Transactional
     public PagoDTO crearPago(PagoCreateDTO dto) {
 
+        String fingerprint = null;
+        String actor = null;
+        if (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank()) {
+            actor = FinancialCommandIdentity.actor();
+            fingerprint = FinancialCommandIdentity.payment(dto);
+            FinancialCommandIdentity.lock(entityManager, "pago", dto.getIdempotencyKey().trim());
+            var pagoExistente = pagoRepository.findByIdempotencyKey(dto.getIdempotencyKey().trim());
+            if (pagoExistente.isPresent()) {
+                FinancialCommandIdentity.verify(fingerprint, pagoExistente.get().getCommandFingerprint(),
+                        actor, pagoExistente.get().getCommandActor());
+                return convertirAPagoDTO(pagoExistente.get());
+            }
+        }
+
         if (dto.getEstado() != EstadoPago.PAGADO && dto.getEstado() != EstadoPago.PENDIENTE) {
             throw new IllegalStateException("Estado no válido. Solo PAGADO o PENDIENTE.");
         }
@@ -183,6 +197,11 @@ public class PagoService {
                 .orElseThrow(() -> new ObjetoNoEncontradoException("medio de pago"));
 
         Pago pago = new Pago(dto.getEstado(), socio, medioPago, empleado);
+        pago.setCommandFingerprint(fingerprint);
+        pago.setCommandActor(actor);
+        if (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank()) {
+            pago.setIdempotencyKey(dto.getIdempotencyKey().trim());
+        }
         pago = pagoRepository.save(pago);
 
         BigDecimal montoBrutoTotal = BigDecimal.ZERO;
@@ -272,6 +291,12 @@ public class PagoService {
         pago.setMonto(montoFinal);
         pagoRepository.save(pago);
 
+        if (socio != null) {
+            boolean estaActivo = socioMembresiaRepository.estaActivoHoy(socio.getDni());
+            socio.setActivo(estaActivo);
+            socioRepository.save(socio);
+        }
+
         return convertirAPagoDTO(pago);
     }
 
@@ -328,25 +353,12 @@ public class PagoService {
         if (pago.getEstado() == EstadoPago.ANULADO) {
             throw new IllegalStateException("El pago ya está anulado");
         }
-
-        pago.setEstado(EstadoPago.ANULADO);
-
-        for (DetallePago detalle : pago.getDetalles()) {
-            if (detalle.getSocioMembresia() != null) {
-
-                SocioMembresia sm = detalle.getSocioMembresia();
-                sm.setActivo(false);
-                socioMembresiaRepository.save(sm);
-            }
-
-            if (detalle.getProducto() != null && detalle.getCantidad() != null) {
-
-                Producto producto = detalle.getProducto();
-                producto.setStock(producto.getStock() + detalle.getCantidad());
-                productoRepository.save(producto);
-            }
+        if (pago.getEstado() == EstadoPago.ELIMINADO) {
+            throw new IllegalStateException("El pago ya está eliminado");
         }
 
+        pago.setEstado(EstadoPago.ANULADO);
+        revertirEfectosDePago(pago);
         pagoRepository.save(pago);
     }
 
@@ -358,26 +370,36 @@ public class PagoService {
         if (pago.getEstado() == EstadoPago.ELIMINADO) {
             throw new IllegalStateException("El pago ya está eliminado");
         }
+        if (pago.getEstado() == EstadoPago.ANULADO) {
+            throw new IllegalStateException("El pago ya está anulado");
+        }
 
         pago.setEstado(EstadoPago.ELIMINADO);
+        revertirEfectosDePago(pago);
+        pagoRepository.save(pago);
+    }
 
+    private void revertirEfectosDePago(Pago pago) {
         for (DetallePago detalle : pago.getDetalles()) {
             if (detalle.getSocioMembresia() != null) {
-
                 SocioMembresia sm = detalle.getSocioMembresia();
                 sm.setActivo(false);
                 socioMembresiaRepository.save(sm);
             }
 
             if (detalle.getProducto() != null && detalle.getCantidad() != null) {
-
                 Producto producto = detalle.getProducto();
                 producto.setStock(producto.getStock() + detalle.getCantidad());
                 productoRepository.save(producto);
             }
         }
 
-        pagoRepository.save(pago);
+        if (pago.getSocio() != null) {
+            Socio socio = pago.getSocio();
+            boolean sigueActivo = socioMembresiaRepository.estaActivoHoy(socio.getDni());
+            socio.setActivo(sigueActivo);
+            socioRepository.save(socio);
+        }
     }
 
     public List<PagoPorFechaDTO> recaudadoPorDia() {

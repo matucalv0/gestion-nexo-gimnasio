@@ -1,15 +1,20 @@
 package com.nexo.gestion.repository;
 
 import com.nexo.gestion.entity.Gasto;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 public interface GastoRepository extends JpaRepository<Gasto, Integer> {
     List<Gasto> findAllByOrderByFechaDesc();
     List<Gasto> findByActivoTrueOrderByFechaDesc();
+
+    @EntityGraph(attributePaths = {"medioPago"})
+    Optional<Gasto> findByIdempotencyKey(String idempotencyKey);
 
     @Query(value = """
             SELECT COALESCE(SUM(g.monto), 0)

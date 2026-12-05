@@ -44,6 +44,7 @@ public class ProductoService {
         return convertirAProductoDTO(guardado);
     }
 
+    @Transactional
     public ProductoDTO bajaProducto(Integer id){
         Producto producto = productoRepository.findById(id).orElseThrow(()-> new ObjetoNoEncontradoException(String.valueOf(id)));
         producto.setActivo(false);

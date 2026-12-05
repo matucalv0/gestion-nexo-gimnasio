@@ -78,4 +78,86 @@ public class GastoServiceTest {
         var gastos = gastoService.buscarGastos();
         assertNotNull(gastos);
     }
+
+    @Test
+    @Transactional
+    @Rollback
+    public void registrarGasto_conIdempotencyKey_retornaGastoExistenteYNoDuplica() {
+        var medioPago = medioPagoService.registrarMedioPago(
+                new com.nexo.gestion.dto.MedioPagoDTO("Efectivo Test Idempotencia Gasto"));
+
+        String key = "test-gasto-key-" + java.util.UUID.randomUUID();
+        GastoDTO primerIntento = new GastoDTO(
+                null,
+                null,
+                new BigDecimal("25000"),
+                CategoriaGasto.INSUMOS,
+                "Proveedor Concurrente",
+                medioPago.idMedioPago(),
+                key
+        );
+
+        GastoDTO primero = gastoService.registrarGasto(primerIntento);
+        assertNotNull(primero.idGasto());
+        assertEquals(key, primero.idempotencyKey());
+
+        // Segundo intento con la misma clave (simulando doble click del frontend)
+        GastoDTO segundoIntento = new GastoDTO(
+                null,
+                null,
+                new BigDecimal("99999"), // distinto monto en el body, pero misma key
+                CategoriaGasto.ALQUILER,
+                "Otro Proveedor",
+                medioPago.idMedioPago(),
+                key
+        );
+
+        GastoDTO segundo = gastoService.registrarGasto(segundoIntento);
+
+        // Debe retornar el gasto original sin mutarlo ni duplicarlo
+        assertEquals(primero.idGasto(), segundo.idGasto());
+        assertEquals(new BigDecimal("25000"), segundo.monto());
+        assertEquals(CategoriaGasto.INSUMOS, segundo.categoria());
+    }
+
+    @Test
+    @Transactional
+    @Rollback
+    public void registrarGasto_conFechaRetroactiva_respetaFecha() {
+        var medioPago = medioPagoService.registrarMedioPago(
+                new com.nexo.gestion.dto.MedioPagoDTO("Transferencia Test Fecha"));
+
+        java.time.LocalDateTime fechaPasada = java.time.LocalDateTime.of(2025, 5, 10, 14, 30);
+        GastoDTO dto = new GastoDTO(
+                null,
+                fechaPasada,
+                new BigDecimal("8500"),
+                CategoriaGasto.SERVICIOS,
+                "Luz Retroactiva",
+                medioPago.idMedioPago(),
+                null
+        );
+
+        GastoDTO guardado = gastoService.registrarGasto(dto);
+        assertEquals(fechaPasada, guardado.fecha());
+    }
+
+    @Test
+    @Transactional
+    @Rollback
+    public void eliminarGasto_existente_marcaComoInactivo() {
+        var medioPago = medioPagoService.registrarMedioPago(
+                new com.nexo.gestion.dto.MedioPagoDTO("Efectivo Test Delete"));
+
+        GastoDTO guardado = gastoService.registrarGasto(new GastoDTO(
+                null, new BigDecimal("5000"), CategoriaGasto.INSUMOS, "Baja Test", medioPago.idMedioPago()));
+
+        assertNotNull(guardado.idGasto());
+
+        gastoService.eliminarGasto(guardado.idGasto());
+
+        boolean sigueActivo = gastoService.buscarGastos().stream()
+                .anyMatch(g -> guardado.idGasto().equals(g.idGasto()));
+        assertFalse(sigueActivo);
+    }
 }

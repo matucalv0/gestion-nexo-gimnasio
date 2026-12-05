@@ -27,6 +27,7 @@ public class PagoCreateDTO {
     private String dniEmpleado;
     private Integer idDescuento;
     private LocalDate fechaInicioMembresia; // opcional: si se indica, se usa como inicio de la nueva membresía
+    private String idempotencyKey; // opcional: token único generado por el cliente para evitar doble cobro
     @NotNull
     @Valid
     private List<DetallePagoCreateDTO> detalles = new ArrayList<>();
@@ -93,6 +94,14 @@ public class PagoCreateDTO {
 
     public void setFechaInicioMembresia(LocalDate fechaInicioMembresia) {
         this.fechaInicioMembresia = fechaInicioMembresia;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 }
 

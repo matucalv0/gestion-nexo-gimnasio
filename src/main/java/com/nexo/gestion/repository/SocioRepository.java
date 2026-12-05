@@ -24,8 +24,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_inicio
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                  AND CURRENT_DATE BETWEEN sm2.fecha_inicio AND sm2.fecha_hasta
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC
+                  AND sm2.fecha_inicio <= CURRENT_DATE
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s
@@ -42,25 +43,31 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
 
     // Búsqueda de socios VENCIDOS (membresía vencida), ordenados por días vencidos (ascendente)
     @Query(value = """
-            WITH ultimas_membresias AS (
+            WITH membresias_activas AS (
+                SELECT DISTINCT ON (sm2.dni_socio)
+                    sm2.dni_socio,
+                    sm2.id_sm
+                FROM socio_membresia sm2
+                WHERE sm2.activo = true
+                  AND sm2.fecha_inicio <= CURRENT_DATE
+                  AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
+            ),
+            ultimas_membresias AS (
                 SELECT DISTINCT ON (sm2.dni_socio)
                     sm2.dni_socio,
                     sm2.fecha_hasta
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC
-            ),
-            socios_vencidos AS (
-                SELECT s.dni
-                FROM socio s
-                INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
-                WHERE CURRENT_DATE > um.fecha_hasta
-                  AND (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s
+            LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
             INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
-            WHERE s.dni IN (SELECT dni FROM socios_vencidos)
+            WHERE ma.id_sm IS NULL
+              AND CURRENT_DATE > um.fecha_hasta
+              AND (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
             ORDER BY (CURRENT_DATE - um.fecha_hasta) ASC, s.nombre ASC
             LIMIT :limit OFFSET :offset
             """, nativeQuery = true)
@@ -93,7 +100,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             SELECT COUNT(DISTINCT sm.dni_socio)
             FROM socio_membresia sm
             WHERE sm.activo = true
-              AND CURRENT_DATE BETWEEN sm.fecha_inicio AND sm.fecha_hasta
+              AND sm.fecha_inicio <= CURRENT_DATE
+              AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= CURRENT_DATE)
             """, nativeQuery = true)
     Long contarSociosActivos();
 
@@ -129,8 +137,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_inicio
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
+                  AND sm2.fecha_inicio <= CURRENT_DATE
                   AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT COUNT(DISTINCT s.dni)
             FROM socio s
@@ -146,8 +155,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.id_sm
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
+                  AND sm2.fecha_inicio <= CURRENT_DATE
                   AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             ),
             ultimas_membresias AS (
                 SELECT DISTINCT ON (sm2.dni_socio)
@@ -155,7 +165,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_hasta
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT COUNT(DISTINCT s.dni)
             FROM socio s
@@ -183,8 +193,8 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             WHERE (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
             AND (
                 :activo IS NULL OR :activo = 'TODOS' OR
-                (:activo = 'ACTIVOS' AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE))) OR
-                (:activo = 'VENCIDOS' AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)) AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true)) OR
+                (:activo = 'ACTIVOS' AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio <= CURRENT_DATE AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE))) OR
+                (:activo = 'VENCIDOS' AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true AND sm.fechaInicio <= CURRENT_DATE AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)) AND EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true)) OR
                 (:activo = 'SIN_MEMBRESIA' AND NOT EXISTS (SELECT sm FROM SocioMembresia sm WHERE sm.socio = s AND sm.activo = true))
             )
             ORDER BY s.nombre ASC
@@ -195,8 +205,16 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             org.springframework.data.domain.Pageable pageable
     );
 
-    @Query(value = "SELECT count(*) FROM asistencia a join socio_membresia sc on sc.dni_socio = a.dni where (sc.id_sm = :idSm) and " +
-            "(a.dni = :dni) and ((a.fecha_hora <= sc.fecha_hasta) and (a.fecha_hora >= sc.fecha_inicio)) and a.estado_asistencia = 'VALIDA'", nativeQuery = true)
+    @Query(value = """
+            SELECT count(*) 
+            FROM asistencia a 
+            JOIN socio_membresia sc ON sc.dni_socio = a.dni 
+            WHERE sc.id_sm = :idSm 
+              AND a.dni = :dni 
+              AND a.fecha_hora::date >= sc.fecha_inicio 
+              AND a.fecha_hora::date <= sc.fecha_hasta 
+              AND a.estado_asistencia = 'VALIDA'
+            """, nativeQuery = true)
     Long diasAsistidos(@Param("idSm") Integer id_sm, @Param("dni") String dni);
 
     @Query("""
@@ -209,6 +227,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                JOIN sm.membresia m
                WHERE sm.socio.dni = :dni
                AND sm.activo = true
+               AND sm.fechaInicio <= CURRENT_DATE
                AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)
                ORDER BY sm.fechaHasta DESC
             """)
@@ -219,6 +238,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                FROM SocioMembresia sm
                WHERE sm.socio.dni = :dni
                AND sm.activo = true
+               AND sm.fechaInicio <= CURRENT_DATE
                AND (sm.fechaHasta IS NULL OR sm.fechaHasta >= CURRENT_DATE)
             """)
     boolean existsMembresiaActiva(@Param("dni") String dni);
@@ -248,8 +268,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 sm2.fecha_hasta
             FROM socio_membresia sm2 
             WHERE sm2.activo = true
+              AND sm2.fecha_inicio <= CURRENT_DATE
               AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
         ),
         ultimas_membresias AS (
             SELECT DISTINCT ON (sm2.dni_socio)
@@ -257,7 +278,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 sm2.fecha_hasta
             FROM socio_membresia sm2
             WHERE sm2.activo = true
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
         )
         SELECT 
             s.dni,
@@ -309,8 +330,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 sm2.id_sm
             FROM socio_membresia sm2 
             WHERE sm2.activo = true
+              AND sm2.fecha_inicio <= CURRENT_DATE
               AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
         ),
         ultimas_membresias AS (
             SELECT DISTINCT ON (sm2.dni_socio)
@@ -318,7 +340,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 sm2.fecha_hasta
             FROM socio_membresia sm2
             WHERE sm2.activo = true
-            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+            ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
         )
         SELECT COUNT(DISTINCT s.dni)
         FROM socio s
@@ -361,8 +383,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_inicio
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
+                  AND sm2.fecha_inicio <= CURRENT_DATE
                   AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s
@@ -385,8 +408,9 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.id_sm
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
+                  AND sm2.fecha_inicio <= CURRENT_DATE
                   AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= CURRENT_DATE)
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             ),
             ultimas_membresias AS (
                 SELECT DISTINCT ON (sm2.dni_socio)
@@ -394,7 +418,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                     sm2.fecha_hasta
                 FROM socio_membresia sm2
                 WHERE sm2.activo = true
-                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST
+                ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
             SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
             FROM socio s

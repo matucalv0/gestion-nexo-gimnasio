@@ -21,12 +21,12 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
     List<Pago> buscarPagosPorSocio(@Param("dni") String dni);
     @Query("SELECT new com.nexo.gestion.dto.PagoPorFechaDTO(p.fecha, SUM(p.monto)) " +
             "FROM Pago p " +
-            "WHERE p.estado NOT IN (com.nexo.gestion.entity.EstadoPago.ELIMINADO, com.nexo.gestion.entity.EstadoPago.ANULADO) " +
+            "WHERE p.estado = com.nexo.gestion.entity.EstadoPago.PAGADO " +
             "GROUP BY p.fecha " +
             "ORDER BY p.fecha ASC")
     List<PagoPorFechaDTO> totalPagosPorFecha();
 
-    @Query(value = "SELECT p.fecha, SUM(p.monto) FROM pago p WHERE p.fecha >= CURRENT_DATE - INTERVAL '7' DAY AND p.estado NOT IN ('ELIMINADO', 'ANULADO') GROUP BY p.fecha ORDER BY p.fecha ASC", nativeQuery = true)
+    @Query(value = "SELECT p.fecha, SUM(p.monto) FROM pago p WHERE p.fecha >= CURRENT_DATE - INTERVAL '7' DAY AND p.estado = 'PAGADO' GROUP BY p.fecha ORDER BY p.fecha ASC", nativeQuery = true)
     List<Object[]> totalPagosUltimaSemana();
 
     @Query(value = """
@@ -34,7 +34,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
                EXTRACT(MONTH FROM p.fecha) AS mes,
                SUM(p.monto) AS total
         FROM pago p
-        WHERE p.estado NOT IN ('ELIMINADO', 'ANULADO')
+        WHERE p.estado = 'PAGADO'
         GROUP BY EXTRACT(YEAR FROM p.fecha), EXTRACT(MONTH FROM p.fecha)
         ORDER BY anio ASC, mes ASC
         """, nativeQuery = true)
@@ -43,7 +43,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
     @Query(value = """
             SELECT SUM(P.MONTO) FROM PAGO P
             WHERE P.FECHA = CURRENT_DATE
-            AND P.ESTADO NOT IN ('ELIMINADO', 'ANULADO')
+            AND P.ESTADO = 'PAGADO'
             """, nativeQuery = true)
 
     BigDecimal totalRecaudadoHoy();
@@ -53,7 +53,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             FROM pago p
             WHERE p.fecha >= date_trunc('week', CURRENT_DATE)::date
              AND p.fecha <  (date_trunc('week', CURRENT_DATE) + INTERVAL '1 week')::date
-             AND p.estado NOT IN ('ELIMINADO', 'ANULADO')
+             AND p.estado = 'PAGADO'
             """, nativeQuery = true)
 
     BigDecimal totalRecaudadoSemana();
@@ -63,7 +63,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             FROM pago p
             WHERE p.fecha >= date_trunc('month', CURRENT_DATE)::date
               AND p.fecha <  (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month')::date
-              AND p.estado NOT IN ('ELIMINADO', 'ANULADO')
+              AND p.estado = 'PAGADO'
             """, nativeQuery = true)
 
     BigDecimal totalRecaudadoMes();
@@ -75,7 +75,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             WHERE d.id_producto IS NOT NULL
               AND p.fecha >= date_trunc('month', CURRENT_DATE)
               AND p.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
-              AND p.estado NOT IN ('ELIMINADO', 'ANULADO')
+              AND p.estado = 'PAGADO'
             """, nativeQuery = true)
 
     BigDecimal totalRecaudadoMesProductos();
@@ -87,7 +87,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             WHERE d.id_sm IS NOT NULL
               AND p.fecha >= date_trunc('month', CURRENT_DATE)
               AND p.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
-              AND p.estado NOT IN ('ELIMINADO', 'ANULADO')
+              AND p.estado = 'PAGADO'
             """, nativeQuery = true)
     BigDecimal totalRecaudadoMesPlanes();
 
@@ -97,6 +97,9 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
 
     @EntityGraph(attributePaths = {"detalles", "socio", "empleado", "medioPago", "descuento", "detalles.producto", "detalles.socioMembresia"})
     List<Pago> findAllByOrderByFechaDesc();
+
+    @EntityGraph(attributePaths = {"detalles", "socio", "empleado", "medioPago", "descuento", "detalles.producto", "detalles.socioMembresia"})
+    Optional<Pago> findByIdempotencyKey(String idempotencyKey);
 
     
     @EntityGraph(attributePaths = {"detalles", "socio", "empleado", "medioPago", "descuento", "detalles.producto", "detalles.socioMembresia"})
@@ -110,14 +113,14 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
     @Query(value = """
             SELECT
               PR.nombre,
-              COUNT(*) AS total_vendidos
+              COALESCE(SUM(DP.cantidad), 0) AS total_vendidos
             FROM pago P
             JOIN detalle_pago DP ON P.id_pago = DP.id_pago
             JOIN producto PR ON DP.id_producto = PR.id_producto
             WHERE DP.id_sm IS NULL
               AND P.fecha >= date_trunc('month', CURRENT_DATE)
               AND P.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
-              AND P.estado NOT IN ('ELIMINADO', 'ANULADO')
+              AND P.estado = 'PAGADO'
             GROUP BY PR.nombre
             ORDER BY total_vendidos DESC
             LIMIT 1;
@@ -135,7 +138,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             WHERE DP.id_producto IS NULL
               AND P.fecha >= date_trunc('month', CURRENT_DATE)
               AND P.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
-              AND P.estado NOT IN ('ELIMINADO', 'ANULADO')
+              AND P.estado = 'PAGADO'
             GROUP BY m.nombre
             ORDER BY total_vendidos DESC
             LIMIT 1;
@@ -148,7 +151,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
                         FROM pago p
                         WHERE p.fecha >= date_trunc('month', CURRENT_DATE)
                         AND p.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
-                        AND p.estado NOT IN ('ELIMINADO', 'ANULADO')
+                        AND p.estado = 'PAGADO'
             """, nativeQuery = true)
     Integer cantidadPagosMesActual();
 

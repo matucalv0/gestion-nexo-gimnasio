@@ -19,6 +19,18 @@ public class Pago {
     @Column(precision = 10, scale = 2)
     private BigDecimal monto;
 
+    @Column(name = "idempotency_key", length = 64, unique = true)
+    private String idempotencyKey;
+    @Column(name = "command_fingerprint", length = 67)
+    private String commandFingerprint;
+    @Column(name = "command_actor")
+    private String commandActor;
+
+    public String getCommandFingerprint() { return commandFingerprint; }
+    public void setCommandFingerprint(String value) { commandFingerprint = value; }
+    public String getCommandActor() { return commandActor; }
+    public void setCommandActor(String value) { commandActor = value; }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "dni_empleado")
     private Empleado empleado;
@@ -168,5 +180,13 @@ public class Pago {
 
     public void setDescuento(Descuento descuento) {
         this.descuento = descuento;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 }

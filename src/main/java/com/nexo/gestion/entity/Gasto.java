@@ -22,6 +22,18 @@ public class Gasto {
     private String proveedor;
     private boolean activo = true;
 
+    @Column(name = "idempotency_key", length = 64)
+    private String idempotencyKey;
+    @Column(name = "command_fingerprint", length = 67)
+    private String commandFingerprint;
+    @Column(name = "command_actor")
+    private String commandActor;
+
+    public String getCommandFingerprint() { return commandFingerprint; }
+    public void setCommandFingerprint(String value) { commandFingerprint = value; }
+    public String getCommandActor() { return commandActor; }
+    public void setCommandActor(String value) { commandActor = value; }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_mediopago")
     private MedioPago medioPago;
@@ -29,10 +41,15 @@ public class Gasto {
     public Gasto(){}
 
     public Gasto(BigDecimal monto, CategoriaGasto categoria, String proveedor, MedioPago medioPago) {
+        this(monto, categoria, proveedor, medioPago, null);
+    }
+
+    public Gasto(BigDecimal monto, CategoriaGasto categoria, String proveedor, MedioPago medioPago, String idempotencyKey) {
         this.monto = monto;
         this.categoria = categoria;
         this.proveedor = proveedor;
         this.medioPago = medioPago;
+        this.idempotencyKey = idempotencyKey;
         this.fecha = LocalDateTime.now();
         this.activo = true;
     }
@@ -83,6 +100,14 @@ public class Gasto {
 
     public void setMedioPago(MedioPago medioPago) {
         this.medioPago = medioPago;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
     public boolean isActivo() {

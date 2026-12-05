@@ -55,6 +55,7 @@ public class EmpleadoService {
         return convertirAEmpleadoDTO(guardado);
     }
 
+    @Transactional
     public EmpleadoDTO bajaEmpleado(String dni) {
         Empleado empleado = empleadoRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
 
@@ -63,6 +64,7 @@ public class EmpleadoService {
         return convertirAEmpleadoDTO(empleado);
     }
 
+    @Transactional
     public EmpleadoDTO patchEmpleado(String dni, EmpleadoDTO empleadoDTO) {
         Empleado empleado = empleadoRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException("dni"));
 

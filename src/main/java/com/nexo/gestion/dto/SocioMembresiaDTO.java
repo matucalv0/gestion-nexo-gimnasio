@@ -8,5 +8,12 @@ public record SocioMembresiaDTO(
         Integer idSm,
         LocalDate fechaInicio,
         LocalDate fechaHasta,
-        BigDecimal precio
-) {}
+        BigDecimal precio,
+        Integer idMembresia,
+        String nombreMembresia,
+        Boolean activo
+) {
+    public SocioMembresiaDTO(Integer idSm, LocalDate fechaInicio, LocalDate fechaHasta, BigDecimal precio) {
+        this(idSm, fechaInicio, fechaHasta, precio, null, null, null);
+    }
+}

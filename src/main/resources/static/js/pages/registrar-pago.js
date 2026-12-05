@@ -3,6 +3,7 @@ import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { renderTabla } from "../ui/tabla.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
+import { beginFinancialIntent, completeFinancialIntent, offerPendingFinancialIntents } from "../utils/financial-intent.js";
 
 checkAuth();
 
@@ -13,9 +14,22 @@ let membresiasCache = [];
 let descuentosCache = [];
 let socioSeleccionado = null;
 let vencimientoInfo = null; // { ultimoVencimiento, vigente }
+let isSubmitting = false;
+
+function generarUUID() {
+  if (window.crypto && window.crypto.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 /* ================== INIT ================== */
 export async function init() {
+  await offerPendingFinancialIntents("pago", "/pagos", authFetch, Alerta);
   // Cargar datos en paralelo para mayor velocidad
   await Promise.all([
     cargarMediosPago(),
@@ -569,6 +583,8 @@ function agregarDetalleSilencioso() {
 async function registrarPago(e) {
   e.preventDefault();
 
+  if (isSubmitting) return;
+
   // Validate custom date if 'otro' is selected
   const grupoFecha = document.getElementById("fechaInicioGroup");
   if (grupoFecha && !grupoFecha.classList.contains("hidden")) {
@@ -613,6 +629,23 @@ async function registrarPago(e) {
 
   if (!medioPago.value) return Alerta.warning("Seleccione un medio de pago");
 
+  const btnSubmit =
+    document.querySelector('button[type="submit"][form="pagoForm"]') ||
+    pagoForm.querySelector('button[type="submit"]');
+  const originalBtnHtml = btnSubmit ? btnSubmit.innerHTML : "";
+
+  isSubmitting = true;
+  if (btnSubmit) {
+    btnSubmit.disabled = true;
+    btnSubmit.innerHTML = `
+      <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white inline-block" fill="none" viewBox="0 0 24 24">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+      </svg>
+      <span>Procesando...</span>
+    `;
+  }
+
   const data = {
     estado: "PAGADO",
     dniSocio: socioSeleccionado ? socioSeleccionado.dni : null,
@@ -626,6 +659,9 @@ async function registrarPago(e) {
   };
 
   try {
+    const key = beginFinancialIntent("pago", data);
+    if (!key) return;
+    data.idempotencyKey = key;
     const res = await authFetch("/pagos", {
       method: "POST",
       body: JSON.stringify(data),
@@ -640,7 +676,11 @@ async function registrarPago(e) {
       return Alerta.error(mensaje);
     }
 
-    Alerta.success("Pago registrado correctamente");
+    const resultado = await res.json();
+    completeFinancialIntent("pago", key);
+    if (resultado.estado === "ANULADO" || resultado.estado === "ELIMINADO")
+      Alerta.warning(`La operación ya existía y el pago está ${resultado.estado.toLowerCase()}.`);
+    else Alerta.success("Pago registrado correctamente");
 
     detalles = [];
     socioSeleccionado = null;
@@ -659,6 +699,12 @@ async function registrarPago(e) {
     onTipoDetalleChange();
   } catch {
     Alerta.error("No se pudo conectar con el servidor");
+  } finally {
+    isSubmitting = false;
+    if (btnSubmit) {
+      btnSubmit.disabled = false;
+      btnSubmit.innerHTML = originalBtnHtml;
+    }
   }
 }
 

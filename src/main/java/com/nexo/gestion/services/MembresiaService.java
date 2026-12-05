@@ -42,6 +42,7 @@ public class MembresiaService {
     }
 
 
+    @Transactional
     public MembresiaDTO bajaMembresia(Integer id){
         Membresia membresia = membresiaRepository.findById(id).orElseThrow(() -> new ObjetoNoEncontradoException("id"));
         membresia.setActivo(false);

@@ -3,6 +3,7 @@ import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { formatDate, formatDateTime } from "../utils/date-utils.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
+import { beginFinancialIntent, completeFinancialIntent, offerPendingFinancialIntents } from "../utils/financial-intent.js";
 
 checkAuth();
 const API_URL = "/socios";
@@ -54,6 +55,7 @@ export async function init() {
     Alerta.error("Socio inválido");
     return;
   }
+  await offerPendingFinancialIntents(`renovacion.${dni}`, "/pagos", authFetch, Alerta);
 
   // Cargar membresías disponibles y datos del socio en paralelo
   await Promise.all([
@@ -159,6 +161,10 @@ async function renovarMembresia(dni) {
       ],
     };
 
+    const slot = `renovacion.${dni}`;
+    const key = beginFinancialIntent(slot, pagoData);
+    if (!key) return;
+    pagoData.idempotencyKey = key;
     const res = await authFetch("/pagos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -170,7 +176,11 @@ async function renovarMembresia(dni) {
       throw new Error(error.message || "Error al registrar el pago");
     }
 
-    Alerta.success(
+    const resultado = await res.json();
+    completeFinancialIntent(slot, key);
+    if (resultado.estado === "ANULADO" || resultado.estado === "ELIMINADO")
+      Alerta.warning(`La operación ya existía y el pago está ${resultado.estado.toLowerCase()}.`);
+    else Alerta.success(
       `✓ Membresía renovada: ${membresia.nombre} - $${membresia.precioSugerido}`,
     );
 
@@ -235,7 +245,7 @@ async function cargarKPIs(dni) {
         .querySelector("p:last-child").textContent = m.tipo;
 
       const resVencimiento = await authFetch(
-        `${API_URL}/dias-para-vencer-membresiavigente?q=${dni}`,
+        `${API_URL}/${dni}/dias-vencimiento`,
       );
       const dias = await resVencimiento.json();
 
@@ -418,7 +428,7 @@ async function cargarRutinaActiva(dni) {
 
   try {
     const res = await authFetch(`${API_URL}/${dni}/rutina-activa`);
-    if (!res.ok) {
+    if (!res.ok || res.status === 204) {
       container.innerHTML = `
                 <div class="flex flex-col items-center justify-center py-8 text-center">
                     <svg class="w-12 h-12 text-gray-600 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">

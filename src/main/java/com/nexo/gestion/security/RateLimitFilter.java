@@ -9,7 +9,9 @@ import java.io.IOException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import jakarta.annotation.PreDestroy;
 
 /**
  * Rate limiter para /auth/login: 5 intentos por IP cada 5 minutos.
@@ -23,14 +25,16 @@ public class RateLimitFilter implements Filter {
     private static final long WINDOW_MS = 5 * 60 * 1000L; // 5 minutos
 
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<Long>> attempts = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService cleanupExecutor;
 
     public RateLimitFilter() {
         // Limpieza periódica cada 10 minutos para evitar memory leak
-        Executors.newSingleThreadScheduledExecutor(r -> {
+        cleanupExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "rate-limit-cleanup");
             t.setDaemon(true);
             return t;
-        }).scheduleAtFixedRate(() -> {
+        });
+        cleanupExecutor.scheduleAtFixedRate(() -> {
             long now = System.currentTimeMillis();
             attempts.forEach((ip, timestamps) -> {
                 timestamps.removeIf(ts -> now - ts > WINDOW_MS);
@@ -39,6 +43,12 @@ public class RateLimitFilter implements Filter {
                 }
             });
         }, 10, 10, TimeUnit.MINUTES);
+    }
+
+    @Override
+    @PreDestroy
+    public void destroy() {
+        cleanupExecutor.shutdownNow();
     }
 
     @Override

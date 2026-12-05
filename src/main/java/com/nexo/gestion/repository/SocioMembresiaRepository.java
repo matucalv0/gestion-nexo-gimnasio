@@ -2,6 +2,7 @@ package com.nexo.gestion.repository;
 
 import com.nexo.gestion.entity.SocioMembresia;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -49,6 +50,7 @@ AND sm.fechaHasta >= CURRENT_DATE
     """)
     LocalDate findUltimoVencimientoGeneral(@Param("dni") String dni);
 
+    @EntityGraph(attributePaths = {"membresia"})
     List<SocioMembresia> findBySocioDniOrderByFechaInicioAsc(@NotBlank String dni);
 
 

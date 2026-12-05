@@ -23,11 +23,9 @@ public class CustomUserDetailsService implements UserDetailsService {
                 .orElseThrow(() ->
                         new UsernameNotFoundException("Usuario no encontrado"));
 
-        return org.springframework.security.core.userdetails.User
-                .withUsername(usuario.getUsername())
-                .password(usuario.getPassword())
-                .authorities("ROLE_" + usuario.getRol().name())
-                .accountLocked(!usuario.isActivo())
-                .build();
+        return new NexoUserDetails(usuario.getId(), usuario.getUsername(), usuario.getPassword(),
+                usuario.isActivo(), java.util.List.of(
+                        new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                                "ROLE_" + usuario.getRol().name())));
     }
 }
