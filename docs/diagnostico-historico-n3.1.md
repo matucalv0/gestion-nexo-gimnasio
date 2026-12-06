@@ -137,6 +137,10 @@ El diagnóstico admite servidores PostgreSQL 14.24, 15 y 16 en `public` con
 con un servidor 14.24: `psql` 14 no reconoce `\getenv`. En PostgreSQL 14,
 una instalación nueva concede por defecto `CREATE` sobre `public` a `PUBLIC`;
 si esa concesión existe, el diagnóstico bloquea los controles de datos.
+Para V9 en 14.24 se reconoce además la firma completa de restricciones
+`1a877d776861a679c59abc8dac1722de`, reproducida tras `pg_dump` y restauración
+de V9 sintético. Las demás categorías deben coincidir exactamente con V9;
+el historial se verifica por separado. La firma original sigue admitida.
 No se autorizan otros esquemas, tablas particionadas/heredadas o RLS en el
 perfil medido. El catálogo no certifica todos los permisos, comportamiento de
 triggers ajenos al control V6/V7, valores actuales de secuencias, capacidad,

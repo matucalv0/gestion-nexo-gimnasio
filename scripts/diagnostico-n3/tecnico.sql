@@ -47,7 +47,10 @@ WITH tablas_publicas AS (
 SELECT 'existencia_' || clase, nombre, CASE WHEN presente THEN 'presente' ELSE 'ausente' END, NULL::bigint
 FROM controles ORDER BY clase, nombre;
 
-SELECT coalesce(max(r.version) FILTER (WHERE r.firmas = :'n3_firmas'::jsonb), 0) AS fisica
+SELECT coalesce(max(r.version) FILTER (WHERE r.firmas = :'n3_firmas'::jsonb
+    OR (r.version = 9 AND current_setting('server_version_num')::integer = 140024
+        AND :'n3_firmas'::jsonb = jsonb_set(r.firmas, '{restricciones}',
+            to_jsonb('1a877d776861a679c59abc8dac1722de'::text)))), 0) AS fisica
 FROM jsonb_to_recordset(:'n3_referencia'::jsonb) AS r(version integer, firmas jsonb)
 \gset n3_
 

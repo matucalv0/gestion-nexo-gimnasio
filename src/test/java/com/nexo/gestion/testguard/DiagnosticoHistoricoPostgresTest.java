@@ -18,6 +18,96 @@ class DiagnosticoHistoricoPostgresTest {
     private static final String DIRECTORIO = "/tmp/diagnostico-n3";
 
     @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "nexo.test.postgres", matches = "14\\.24")
+    void aceptaSoloFirmaRestauradaV9EnPostgres1424() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            assertEquals(140024, sandbox.versionNumber(), "Esta regresión requiere PostgreSQL 14.24");
+            var ds = preparar(sandbox);
+            migrar(ds, 9, 9);
+            assertFila(diagnosticar(sandbox, ds), "catalogo,esquema_v1_v13,coincide,9");
+            reproducirChecksRestaurados(ds);
+            assertEquals("1a877d776861a679c59abc8dac1722de", huellaRestricciones(ds));
+            var restaurado = diagnosticar(sandbox, ds);
+            assertFila(restaurado, "catalogo,esquema_v1_v13,coincide,9");
+            assertFila(restaurado, "flyway,historial_vs_catalogo,coincide,");
+            assertFila(restaurado, "control,fin_rollback,completo,");
+
+            sql(ds, "UPDATE flyway_schema_history SET checksum=0 WHERE version='9'");
+            var historiaDanada = diagnosticar(sandbox, ds);
+            assertFila(historiaDanada, "catalogo,esquema_v1_v13,coincide,9");
+            assertFila(historiaDanada, "flyway,historial_vs_catalogo,incompatible,");
+            sql(ds, "UPDATE flyway_schema_history SET checksum=-980902149 WHERE version='9'");
+
+            sql(ds, "ALTER TABLE producto DROP CONSTRAINT chk_producto_stock_no_negativo");
+            assertOmitido(diagnosticar(sandbox, ds));
+            sql(ds, "ALTER TABLE producto ADD CONSTRAINT chk_producto_stock_no_negativo CHECK (stock >= 0)");
+            sql(ds, "ALTER TABLE producto ADD CONSTRAINT n3_extra CHECK (stock >= 0)");
+            assertOmitido(diagnosticar(sandbox, ds));
+            sql(ds, "ALTER TABLE producto DROP CONSTRAINT n3_extra");
+            sql(ds, """
+                    ALTER TABLE gasto DROP CONSTRAINT gasto_categoria_check;
+                    ALTER TABLE gasto ADD CONSTRAINT gasto_categoria_check CHECK (categoria::text = 'INSUMOS');
+                    """);
+            assertOmitido(diagnosticar(sandbox, ds));
+            reproducirChecksRestaurados(ds);
+            assertFila(diagnosticar(sandbox, ds), "catalogo,esquema_v1_v13,coincide,9");
+            migrar(ds, 10, 1);
+            assertOmitido(diagnosticar(sandbox, ds));
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "nexo.test.postgres", matches = "16\\.15")
+    void rechazaLaFirmaRestauradaV9EnPostgres16() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            var ds = preparar(sandbox);
+            migrar(ds, 9, 9);
+            reproducirChecksRestaurados(ds);
+            assertEquals("1a877d776861a679c59abc8dac1722de", huellaRestricciones(ds));
+            assertOmitido(diagnosticar(sandbox, ds));
+        }
+    }
+
+    private void reproducirChecksRestaurados(DataSource ds) throws SQLException {
+        sql(ds, """
+                    ALTER TABLE gasto DROP CONSTRAINT gasto_categoria_check;
+                    ALTER TABLE gasto ADD CONSTRAINT gasto_categoria_check CHECK
+                      (categoria::text = ANY (ARRAY[('ALQUILER'::varchar)::text, ('SERVICIOS'::varchar)::text,
+                       ('SUELDOS'::varchar)::text, ('INSUMOS'::varchar)::text]));
+                    ALTER TABLE membresia DROP CONSTRAINT membresia_tipo_membresia_check;
+                    ALTER TABLE membresia ADD CONSTRAINT membresia_tipo_membresia_check CHECK
+                      (tipo_membresia::text = ANY (ARRAY[('MUSCULACION'::varchar)::text,
+                       ('FUNCIONAL'::varchar)::text, ('MIXTA'::varchar)::text]));
+                    ALTER TABLE usuario DROP CONSTRAINT usuario_rol_check;
+                    ALTER TABLE usuario ADD CONSTRAINT usuario_rol_check CHECK
+                      (rol::text = ANY (ARRAY[('ADMIN'::varchar)::text, ('SOCIO'::varchar)::text,
+                       ('EMPLEADO'::varchar)::text]));
+                    """);
+    }
+
+    private String huellaRestricciones(DataSource ds) throws SQLException {
+        try (var c = ds.getConnection(); var s = c.createStatement()) {
+            s.execute("SET search_path = pg_catalog");
+            try (var r = s.executeQuery("""
+                    WITH tablas AS (
+                      SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                      WHERE n.nspname='public' AND c.relname IN (
+                        'asistencia','grupo_muscular','ejercicio','puesto','empleado','socio','usuario',
+                        'medio_pago','gasto','membresia','socio_membresia','pago','producto','detalle_pago',
+                        'rutina','rutina_detalle','rutina_detalle_cargas','descuento','cambio_cobertura')
+                    ), objetos AS (
+                      SELECT jsonb_build_array(t.relname,c.conname,c.convalidated,pg_get_constraintdef(c.oid))::text AS firma
+                      FROM tablas t JOIN pg_constraint c ON c.conrelid=t.oid
+                    )
+                    SELECT md5(string_agg(firma, E'\\n' ORDER BY firma COLLATE "C")) FROM objetos
+                    """)) {
+                assertTrue(r.next());
+                return r.getString(1);
+            }
+        }
+    }
+
+    @Test
     void ejecutaPsqlEnV1AV13YContrastaLosBorradosDeV6YV7() throws Exception {
         try (var sandbox = PostgresSandbox.start()) {
             var ds = preparar(sandbox);
