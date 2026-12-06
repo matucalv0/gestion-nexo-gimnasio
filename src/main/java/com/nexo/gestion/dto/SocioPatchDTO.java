@@ -35,6 +35,24 @@ public class SocioPatchDTO {
 
     private Boolean activo;
     private LocalDate fechaNacimiento;
+    private Integer version;
+    private String identidadCobertura;
+
+    public String getIdentidadCobertura() {
+        return identidadCobertura;
+    }
+
+    public void setIdentidadCobertura(String identidadCobertura) {
+        this.identidadCobertura = identidadCobertura;
+    }
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
+    }
 
     public String getNuevoDni() {
         return nuevoDni;

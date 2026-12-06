@@ -7,6 +7,7 @@ public class DescuentoDTO {
     private String nombre;
     private BigDecimal porcentaje;
     private Boolean activo;
+    private Integer version;
 
     public DescuentoDTO() {
     }
@@ -18,11 +19,20 @@ public class DescuentoDTO {
         this.activo = true;
     }
 
-    public DescuentoDTO(Integer idDescuento, String nombre, BigDecimal porcentaje, Boolean activo) {
+    public DescuentoDTO(Integer idDescuento, String nombre, BigDecimal porcentaje, Boolean activo, Integer version) {
         this.idDescuento = idDescuento;
         this.nombre = nombre;
         this.porcentaje = porcentaje;
         this.activo = activo;
+        this.version = version;
+    }
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
     }
 
     public Integer getIdDescuento() {

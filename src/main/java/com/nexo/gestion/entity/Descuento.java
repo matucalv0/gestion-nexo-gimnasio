@@ -21,6 +21,13 @@ public class Descuento {
     @Column(nullable = false) // 'default true' in DB, but good to handle in code or let DB handle
     private Boolean activo = true;
 
+    @Version
+    private Integer version;
+
+    public Integer getVersion() {
+        return version;
+    }
+
     public Descuento() {
     }
 

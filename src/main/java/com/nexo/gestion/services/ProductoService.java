@@ -4,6 +4,7 @@ import com.nexo.gestion.dto.ProductoCreateDTO;
 import com.nexo.gestion.dto.ProductoDTO;
 import com.nexo.gestion.dto.ProductoPatchDTO;
 import com.nexo.gestion.entity.Producto;
+import com.nexo.gestion.exceptions.EdicionDesactualizadaException;
 import com.nexo.gestion.exceptions.ObjetoDuplicadoException;
 import com.nexo.gestion.exceptions.ObjetoNoEncontradoException;
 import com.nexo.gestion.repository.ProductoRepository;
@@ -28,7 +29,8 @@ public class ProductoService {
                 producto.getNombre(),
                 producto.getPrecioSugerido(),
                 producto.getStock(),
-                producto.isActivo()
+                producto.isActivo(),
+                producto.getVersion()
         );
     }
 
@@ -46,10 +48,10 @@ public class ProductoService {
 
     @Transactional
     public ProductoDTO bajaProducto(Integer id){
-        Producto producto = productoRepository.findById(id).orElseThrow(()-> new ObjetoNoEncontradoException(String.valueOf(id)));
+        Producto producto = bloquearProducto(id);
         producto.setActivo(false);
-        Producto guardado = productoRepository.save(producto);
-        return convertirAProductoDTO(guardado);
+        productoRepository.flush();
+        return convertirAProductoDTO(producto);
     }
 
     public List<ProductoDTO> buscarProductos(){
@@ -68,24 +70,29 @@ public class ProductoService {
 
     @Transactional
     public ProductoDTO patchProducto(Integer id, ProductoPatchDTO productoDTO){
-        Producto producto = productoRepository.findById(id).orElseThrow(()-> new ObjetoNoEncontradoException(String.valueOf(id)));
+        Producto producto = bloquearProducto(id);
+        EdicionDesactualizadaException.verificar(productoDTO.getVersion(), producto.getVersion());
 
         if (productoDTO.getStock() != null){producto.setStock(productoDTO.getStock());}
         if (productoDTO.getNombre() != null){producto.setNombre(productoDTO.getNombre());}
         if (productoDTO.getPrecioSugerido() != null){producto.setPrecioSugerido(productoDTO.getPrecioSugerido());}
         if (productoDTO.getActivo() != null){producto.setActivo(productoDTO.getActivo());}
 
-        Producto guardado =  productoRepository.save(producto);
-        return convertirAProductoDTO(guardado);
+        productoRepository.flush();
+        return convertirAProductoDTO(producto);
     }
 
+    private Producto bloquearProducto(Integer id) {
+        return productoRepository.bloquearPorIdOrdenado(List.of(id)).stream().findFirst()
+                .orElseThrow(() -> new ObjetoNoEncontradoException(String.valueOf(id)));
+    }
 
     public List<ProductoDTO> buscarProductoPorIdOCodigo(String idOrNombre) {
         List<ProductoDTO> productos = new ArrayList<>();
 
 
         for (Producto p: productoRepository.buscarPorNombreOCodigo(idOrNombre)){
-            productos.add(new ProductoDTO(p.getIdProducto(), p.getNombre(), p.getPrecioSugerido(), p.getStock(), p.isActivo()));
+            productos.add(convertirAProductoDTO(p));
         }
 
         return productos;

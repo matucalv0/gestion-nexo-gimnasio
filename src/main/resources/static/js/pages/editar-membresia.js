@@ -11,6 +11,7 @@ export async function init() {
     const form = document.getElementById("editarMembresiaForm");
     const btnHome = document.getElementById("btnHome");
     const btnLogout = document.getElementById("btnLogout");
+    let version;
 
     btnHome?.addEventListener("click", () => history.back());
     btnLogout?.addEventListener("click", logout);
@@ -30,6 +31,7 @@ export async function init() {
     async function cargarMembresia(id) {
         try {
             const res = await authFetch(`${API_URL}/${id}`);
+            if (!res.ok) throw new Error();
             const m = await res.json();
 
             form.nombre.value = m.nombre;
@@ -37,6 +39,7 @@ export async function init() {
             form.duracionDias.value = m.duracionDias;
             form.asistenciasPorSemana.value = m.asistenciasPorSemana ?? "";
             form.precioSugerido.value = m.precioSugerido;
+            version = m.version;
         } catch {
             Alerta.error("Error al cargar plan");
         }
@@ -44,6 +47,7 @@ export async function init() {
 
     async function editarMembresia(e, id) {
         e.preventDefault();
+        if (version == null) return Alerta.warning("Volvé a cargar el plan antes de editarlo");
         limpiarErrores();
 
         const data = {
@@ -51,7 +55,8 @@ export async function init() {
             tipoMembresia: form.tipoMembresia.value,
             duracionDias: Number(form.duracionDias.value),
             asistenciasPorSemana: form.asistenciasPorSemana.value ? Number(form.asistenciasPorSemana.value) : null,
-            precioSugerido: Number(form.precioSugerido.value)
+            precioSugerido: Number(form.precioSugerido.value),
+            version
         };
 
         try {
@@ -67,6 +72,7 @@ export async function init() {
                 return;
             }
 
+            version = body.version;
             Alerta.success("Plan actualizado correctamente");
 
         } catch {

@@ -1,5 +1,6 @@
 package com.nexo.gestion.services;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.entity.Membresia;
 import com.nexo.gestion.entity.Socio;
 import com.nexo.gestion.entity.SocioMembresia;
@@ -14,6 +15,8 @@ import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 @Service
 public class MembresiaNotificacionJob {
@@ -22,6 +25,10 @@ public class MembresiaNotificacionJob {
 
     private final SocioMembresiaRepository socioMembresiaRepository;
     private final EmailService emailService;
+    private final AtomicBoolean enCurso = new AtomicBoolean();
+    private final Set<String> avisosPorVencer = new HashSet<>();
+    private final Set<String> avisosVencidos = new HashSet<>();
+    private LocalDate ultimaFecha;
 
     public MembresiaNotificacionJob(SocioMembresiaRepository socioMembresiaRepository, EmailService emailService) {
         this.socioMembresiaRepository = socioMembresiaRepository;
@@ -36,26 +43,45 @@ public class MembresiaNotificacionJob {
     @Transactional(readOnly = true)
     public void ejecutarNotificacionesDiarias() {
         log.info("=== [CRON] Iniciando proceso diario de notificaciones de membresías ===");
-        LocalDate hoy = LocalDate.now();
-
-        int enviadosPorVencer = procesarMembresiasPorVencer(hoy);
-        int enviadosVencidas = procesarMembresiasVencidas(hoy);
+        var resultado = ejecutarCorridaDiaria();
 
         log.info("=== [CRON] Finalizado proceso de notificaciones. Enviados por vencer (3 días): {}, Enviados vencidas: {} ===",
-                enviadosPorVencer, enviadosVencidas);
+                resultado.enviadosPorVencer(), resultado.enviadosVencidos());
     }
 
-    /**
-     * Procesa y envía correos a socios cuya membresía vencerá en 3 días.
-     */
-    public int procesarMembresiasPorVencer(LocalDate hoy) {
+    public record ResultadoCorrida(LocalDate fecha, int enviadosPorVencer, int enviadosVencidos) {}
+
+    public ResultadoCorrida ejecutarCorridaDiaria() {
+        return ejecutarCorridaDiaria(CoberturaTemporal::hoy);
+    }
+
+    ResultadoCorrida ejecutarCorridaDiaria(Supplier<LocalDate> fechaComercial) {
+        if (!enCurso.compareAndSet(false, true)) {
+            throw new IllegalStateException("Ya se están procesando las notificaciones. Revisá el resultado antes de volver a ejecutar.");
+        }
+        try {
+            LocalDate hoy = fechaComercial.get();
+            if (ultimaFecha != null && hoy.isBefore(ultimaFecha)) {
+                return new ResultadoCorrida(hoy, 0, 0);
+            }
+            if (!hoy.equals(ultimaFecha)) {
+                avisosPorVencer.clear();
+                avisosVencidos.clear();
+                ultimaFecha = hoy;
+            }
+            return new ResultadoCorrida(hoy, enviarAvisosPorVencer(hoy), enviarAvisosVencidos(hoy));
+        } finally {
+            enCurso.set(false);
+        }
+    }
+
+    private int enviarAvisosPorVencer(LocalDate hoy) {
         LocalDate fechaObjetivo = hoy.plusDays(3);
         List<SocioMembresia> porVencer = socioMembresiaRepository.findMembresiasPorVencerEnFecha(fechaObjetivo);
 
         log.info("Se encontraron {} membresía(s) que vencen el {} (en 3 días)", porVencer.size(), fechaObjetivo);
 
         int enviados = 0;
-        Set<String> sociosNotificados = new HashSet<>();
 
         for (SocioMembresia sm : porVencer) {
             Socio socio = sm.getSocio();
@@ -64,7 +90,8 @@ public class MembresiaNotificacionJob {
             }
 
             // Evitar enviar múltiples correos al mismo socio si tuviera duplicados
-            if (sociosNotificados.contains(socio.getDni())) {
+            String identidad = identidad(socio);
+            if (avisosPorVencer.contains(identidad)) {
                 continue;
             }
 
@@ -79,7 +106,7 @@ public class MembresiaNotificacionJob {
                 boolean ok = emailService.enviarMailHtml(email, asunto, html);
                 if (ok) {
                     enviados++;
-                    sociosNotificados.add(socio.getDni());
+                    avisosPorVencer.add(identidad);
                 }
             } catch (Exception e) {
                 log.error("Error al procesar notificación de vencimiento próximo para socio DNI {}: {}", 
@@ -90,17 +117,13 @@ public class MembresiaNotificacionJob {
         return enviados;
     }
 
-    /**
-     * Procesa y envía correos a socios cuya membresía venció ayer y no renovaron.
-     */
-    public int procesarMembresiasVencidas(LocalDate hoy) {
+    private int enviarAvisosVencidos(LocalDate hoy) {
         LocalDate fechaVencida = hoy.minusDays(1);
         List<SocioMembresia> vencidas = socioMembresiaRepository.findMembresiasVencidasEnFecha(fechaVencida, hoy);
 
         log.info("Se encontraron {} membresía(s) vencidas el {}", vencidas.size(), fechaVencida);
 
         int enviados = 0;
-        Set<String> sociosNotificados = new HashSet<>();
 
         for (SocioMembresia sm : vencidas) {
             Socio socio = sm.getSocio();
@@ -109,7 +132,8 @@ public class MembresiaNotificacionJob {
             }
 
             // Evitar enviar múltiples correos al mismo socio
-            if (sociosNotificados.contains(socio.getDni())) {
+            String identidad = identidad(socio);
+            if (avisosVencidos.contains(identidad)) {
                 continue;
             }
 
@@ -124,7 +148,7 @@ public class MembresiaNotificacionJob {
                 boolean ok = emailService.enviarMailHtml(email, asunto, html);
                 if (ok) {
                     enviados++;
-                    sociosNotificados.add(socio.getDni());
+                    avisosVencidos.add(identidad);
                 }
             } catch (Exception e) {
                 log.error("Error al procesar notificación de membresía vencida para socio DNI {}: {}", 
@@ -134,4 +158,9 @@ public class MembresiaNotificacionJob {
 
         return enviados;
     }
+
+    private static String identidad(Socio socio) {
+        return socio.getIdentidadCobertura() == null ? "dni:" + socio.getDni() : "id:" + socio.getIdentidadCobertura();
+    }
+
 }

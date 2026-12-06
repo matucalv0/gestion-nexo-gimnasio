@@ -35,13 +35,17 @@ export function destroy() { }
 async function cargarSocio(dni, form) {
   try {
     const res = await authFetch(`${API_URL}/${dni}`);
+    if (!res.ok) throw new Error();
     const socio = await res.json();
+    if (socio.identidadCobertura == null || socio.version == null) throw new Error();
 
     form.nuevoDni.value = socio.dni ?? "";
     form.nombre.value = socio.nombre ?? "";
     form.fechaNacimiento.value = socio.fechaNacimiento ?? "";
     form.telefono.value = socio.telefono ?? "";
     form.email.value = socio.email ?? "";
+    form.dataset.version = socio.version;
+    form.dataset.identidadCobertura = socio.identidadCobertura;
 
   } catch {
     Alerta.error("Error al cargar socio");
@@ -51,6 +55,9 @@ async function cargarSocio(dni, form) {
 /* ===== patch ===== */
 async function editarSocio(e, dni, form) {
   e.preventDefault();
+  if (form.dataset.version == null || !form.dataset.identidadCobertura) {
+    return Alerta.warning("Volvé a cargar el socio antes de editarlo");
+  }
   limpiarErrores();
 
   const data = {
@@ -58,7 +65,9 @@ async function editarSocio(e, dni, form) {
     nombre: form.nombre.value.trim(),
     fechaNacimiento: form.fechaNacimiento.value.trim(),
     telefono: form.telefono.value.trim(),
-    email: form.email.value.trim()
+    email: form.email.value.trim(),
+    version: Number(form.dataset.version),
+    identidadCobertura: form.dataset.identidadCobertura
   };
 
   try {
@@ -74,6 +83,7 @@ async function editarSocio(e, dni, form) {
       return;
     }
 
+    form.dataset.version = body.version;
     Alerta.success("Socio actualizado correctamente");
 
     if (data.nuevoDni && data.nuevoDni !== dni) {

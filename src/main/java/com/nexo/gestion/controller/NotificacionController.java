@@ -50,15 +50,13 @@ public class NotificacionController {
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/ejecutar-cron")
     public ResponseEntity<?> ejecutarCronManualmente() {
-        LocalDate hoy = LocalDate.now();
-        int porVencer = notificacionJob.procesarMembresiasPorVencer(hoy);
-        int vencidas = notificacionJob.procesarMembresiasVencidas(hoy);
+        var resultado = notificacionJob.ejecutarCorridaDiaria();
 
         return ResponseEntity.ok(Map.of(
                 "status", "success",
-                "fechaProceso", hoy.toString(),
-                "enviadosPorVencer3Dias", porVencer,
-                "enviadosVencidas", vencidas
+                "fechaProceso", resultado.fecha().toString(),
+                "enviadosPorVencer3Dias", resultado.enviadosPorVencer(),
+                "enviadosVencidas", resultado.enviadosVencidos()
         ));
     }
 }

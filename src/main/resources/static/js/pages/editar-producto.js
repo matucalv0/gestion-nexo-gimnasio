@@ -11,6 +11,7 @@ export async function init() {
   const form = document.getElementById("editarProductoForm");
   const btnHome = document.getElementById("btnHome");
   const btnLogout = document.getElementById("btnLogout");
+  let version;
 
   btnHome?.addEventListener("click", () => history.back());
   btnLogout?.addEventListener("click", logout);
@@ -32,11 +33,13 @@ export async function init() {
   async function cargarProducto(id) {
     try {
       const res = await authFetch(`${API_URL}/${id}`);
+      if (!res.ok) throw new Error();
       const producto = await res.json();
 
       form.nombre.value = producto.nombre;
       form.precioSugerido.value = producto.precioSugerido;
       form.stock.value = producto.stock;
+      version = producto.version;
 
     } catch {
       Alerta.error("Error al cargar producto");
@@ -45,13 +48,15 @@ export async function init() {
 
   async function editarProducto(e, id) {
     e.preventDefault();
+    if (version == null) return Alerta.warning("Volvé a cargar el producto antes de editarlo");
 
     limpiarErrores();
 
     const data = {
       nombre: form.nombre.value.trim(),
       precioSugerido: Number(form.precioSugerido.value),
-      stock: Number(form.stock.value)
+      stock: Number(form.stock.value),
+      version
     };
 
     try {
@@ -67,6 +72,7 @@ export async function init() {
         return;
       }
 
+      version = body.version;
       Alerta.success("Producto actualizado correctamente");
 
     } catch {

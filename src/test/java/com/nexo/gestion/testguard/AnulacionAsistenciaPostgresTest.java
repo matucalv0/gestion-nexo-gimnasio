@@ -50,6 +50,7 @@ class AnulacionAsistenciaPostgresTest {
             LocalDate hoy = CoberturaTemporal.fechaComercial(instante);
             sembrarRevision(ds, hoy);
             assertEquals(2, flyway.target("12").load().migrate().migrationsExecuted);
+            assertEquals(1, flyway.target("13").load().migrate().migrationsExecuted);
             try (var context = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
                 var l = new Laboratorio(ds, context.getBean(PagoService.class), context.getBean(SocioService.class),
                         new TransactionTemplate(context.getBean(PlatformTransactionManager.class)),
@@ -168,7 +169,7 @@ class AnulacionAsistenciaPostgresTest {
             var ds = sandbox.dataSource();
             var flyway = Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load();
-            assertEquals(12, flyway.migrate().migrationsExecuted);
+            assertEquals(13, flyway.migrate().migrationsExecuted);
             sembrar(ds);
             try (var context = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
                 var servicios = new Laboratorio(context.getBean(DataSource.class), context.getBean(PagoService.class),

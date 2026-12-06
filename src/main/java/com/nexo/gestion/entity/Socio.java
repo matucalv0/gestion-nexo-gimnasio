@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.Version;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -19,6 +20,20 @@ public class Socio {
     @Column(name = "fecha_nacimiento")
     private LocalDate fechaNacimiento;
     private Boolean activo = false;
+
+    @Column(name = "identidad_cobertura", insertable = false, updatable = false)
+    private Long identidadCobertura;
+
+    public Long getIdentidadCobertura() {
+        return identidadCobertura;
+    }
+
+    @Version
+    private Integer version;
+
+    public Integer getVersion() {
+        return version;
+    }
     
     @OneToMany(mappedBy = "socio")
     List<SocioMembresia> membresias = new ArrayList<>();

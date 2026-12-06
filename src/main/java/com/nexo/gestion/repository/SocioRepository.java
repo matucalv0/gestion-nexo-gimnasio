@@ -37,7 +37,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                   AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             INNER JOIN membresias_activas ma ON ma.dni_socio = s.dni
             WHERE :q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q
@@ -71,7 +71,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 WHERE sm2.activo = true
                 ORDER BY sm2.dni_socio, (sm2.fecha_inicio > :hoy) DESC, sm2.fecha_hasta DESC NULLS FIRST
             )
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
             INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
@@ -90,7 +90,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
 
     // Búsqueda de socios SIN MEMBRESÍA, ordenados por nombre
     @Query(value = """
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             WHERE NOT EXISTS (
                 SELECT 1 FROM socio_membresia sm
@@ -355,7 +355,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
 
     // Búsqueda de todos los socios ordenados alfabéticamente
     @Query(value = """
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             WHERE :q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q
             ORDER BY LOWER(s.nombre) ASC, s.dni ASC
@@ -381,7 +381,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                   AND (sm2.fecha_hasta IS NULL OR sm2.fecha_hasta >= :hoy)
                 ORDER BY sm2.dni_socio, sm2.fecha_hasta DESC NULLS FIRST, sm2.fecha_inicio DESC
             )
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             INNER JOIN membresias_activas ma ON ma.dni_socio = s.dni
             WHERE :q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q
@@ -415,7 +415,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
                 WHERE sm2.activo = true
                 ORDER BY sm2.dni_socio, (sm2.fecha_inicio > :hoy) DESC, sm2.fecha_hasta DESC NULLS FIRST
             )
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             LEFT JOIN membresias_activas ma ON ma.dni_socio = s.dni
             INNER JOIN ultimas_membresias um ON um.dni_socio = s.dni
@@ -434,7 +434,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
 
     // Búsqueda de socios SIN MEMBRESÍA ordenados alfabéticamente
     @Query(value = """
-            SELECT s.dni, s.activo, s.email, s.fecha_nacimiento, s.nombre, s.telefono
+            SELECT s.*
             FROM socio s
             WHERE NOT EXISTS (
                 SELECT 1 FROM socio_membresia sm WHERE sm.dni_socio = s.dni AND sm.activo = true
@@ -457,7 +457,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             """, nativeQuery = true)
     Long contarSociosTodosFiltrado(@Param("q") String q);
 
-    @org.springframework.data.jpa.repository.Modifying
-    @Query(value = "UPDATE socio SET dni = :nuevoDni WHERE dni = :dniViejo", nativeQuery = true)
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE socio SET dni = :nuevoDni, version = version + 1 WHERE dni = :dniViejo", nativeQuery = true)
     void actualizarDni(@Param("dniViejo") String dniViejo, @Param("nuevoDni") String nuevoDni);
 }

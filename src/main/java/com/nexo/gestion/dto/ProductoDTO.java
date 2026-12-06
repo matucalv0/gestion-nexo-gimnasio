@@ -7,6 +7,7 @@ public record ProductoDTO(
         String nombre,
         BigDecimal precioSugerido,
         Integer stock,
-        boolean activo
+        boolean activo,
+        Integer version
 ) {}
 

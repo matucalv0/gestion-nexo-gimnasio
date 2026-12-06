@@ -40,7 +40,7 @@ class MembresiasFrontendTest {
         try (var sandbox = PostgresSandbox.start()) {
             sandbox.initializeMarker();
             var ds = sandbox.dataSource();
-            assertEquals(12, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
+            assertEquals(13, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load().migrate().migrationsExecuted);
             LocalDate hoy = CoberturaTemporal.hoy();
             sembrar(ds, hoy);
@@ -72,6 +72,10 @@ class MembresiasFrontendTest {
                     VALUES ('93999999','synthetic','93999999','employee14@example.invalid','2000-01-01',9301,true)
                     """);
             s.executeUpdate("INSERT INTO medio_pago(id_mediopago,nombre) VALUES (9301,'synthetic')");
+            s.executeUpdate("""
+                    INSERT INTO producto(id_producto,nombre,precio_sugerido,stock,version)
+                    VALUES (9301,'Producto de prueba',10,5,0)
+                    """);
             s.executeUpdate("""
                     INSERT INTO membresia(id_membresia,nombre,duracion_dias,precio_sugerido,activo,tipo_membresia,asistencias_por_semana)
                     VALUES (9301,'Plan experimental',30,200,true,'FUNCIONAL',2),
@@ -129,6 +133,10 @@ class MembresiasFrontendTest {
                 if (call.has("competidor")) {
                     alta(pagos, C);
                     respuesta = Map.of("status", 200, "body", "");
+                } else if (call.has("ventaStock")) {
+                    pagos.crearPago(new PagoCreateDTO(EstadoPago.PAGADO, null, 9301, "93999999",
+                            List.of(new DetallePagoCreateDTO(1, null, 9301, null, null))));
+                    respuesta = Map.of("status", 200, "body", "");
                 } else {
                     String method = call.get("method").asText();
                     URI uri = URI.create(call.get("path").asText());
@@ -137,18 +145,22 @@ class MembresiasFrontendTest {
                     String path = uri.getPath();
                     boolean permitido = switch (method) {
                         case "GET" -> path.matches("/(membresias|productos|empleados|mediosdepago|descuentos/activos|dashboard|asistencias|socios|actuator/health)")
+                                || path.equals("/productos/9301")
                                 || path.matches("/(finanzas|asistencias/estadisticas|pagos/\\d+)(/[a-z-]+)*")
                                 || path.matches("/socios/(9300000[1234](/[a-z-]+)?|inactivos|search)");
                         case "POST" -> path.equals("/pagos") || path.equals("/pagos/vista-previa-cobertura");
                         case "DELETE" -> path.equals("/pagos/" + fixture.get("duplicado"));
-                        case "PATCH" -> path.matches("/pagos/\\d+/anular");
+                        case "PATCH" -> path.matches("/pagos/\\d+/anular") || path.equals("/productos/9301")
+                                || path.equals("/socios/" + D);
                         default -> false;
                     };
                     assertTrue(permitido, method + " " + uri);
                     var req = request(HttpMethod.valueOf(method), uri).cookie(new Cookie("jwt", jwt));
                     if (call.has("body")) {
                         String body = call.get("body").asText();
-                        assertTrue(List.of(A, B, C, D).contains(mapper.readTree(body).path("dniSocio").asText()));
+                        if (method.equals("POST")) {
+                            assertTrue(List.of(A, B, C, D).contains(mapper.readTree(body).path("dniSocio").asText()));
+                        }
                         req.contentType("application/json").content(body);
                     }
                     var res = mvc.perform(req).andReturn().getResponse();

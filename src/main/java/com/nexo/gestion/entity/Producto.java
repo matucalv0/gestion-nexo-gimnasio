@@ -19,6 +19,10 @@ public class Producto {
     @Version
     private Integer version;
 
+    public Integer getVersion() {
+        return version;
+    }
+
     public Producto(){}
 
     public Producto(String nombre, BigDecimal precioSugerido, Integer stock){
@@ -34,6 +38,17 @@ public class Producto {
                 "Stock insuficiente para " + this.nombre + ". Disponible: " + this.stock + ", solicitado: " + cantidad);
         }
         this.stock -= cantidad;
+    }
+
+    public void reponerStock(Integer cantidad) {
+        if (cantidad == null || cantidad <= 0) {
+            throw new IllegalStateException("No se puede reponer el stock de " + nombre + ": el detalle no tiene una cantidad válida.");
+        }
+        long stockResultante = (long) stock + cantidad;
+        if (stockResultante > Integer.MAX_VALUE) {
+            throw new IllegalStateException("No se puede reponer el stock de " + nombre + ": supera el máximo permitido.");
+        }
+        stock = (int) stockResultante;
     }
 
     public Integer getIdProducto() {

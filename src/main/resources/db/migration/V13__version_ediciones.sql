@@ -1,0 +1,3 @@
+ALTER TABLE socio ADD COLUMN version integer NOT NULL DEFAULT 0;
+ALTER TABLE membresia ADD COLUMN version integer NOT NULL DEFAULT 0;
+ALTER TABLE descuento ADD COLUMN version integer NOT NULL DEFAULT 0;

@@ -206,6 +206,7 @@ try {
     await elegir("#tipoDetalle", "MEMBRESIA");
     await elegir("#membresia", "9301");
     await esperar(() => visible("#modalidadPago"), "modalidades de pago visibles");
+    assert.deepEqual(await evaluar("(() => { const c = document.querySelector('#cantidad'); return [c.disabled, c.value] })()"), [true, "1"]);
   };
 
   await cdp("Page.enable");
@@ -229,6 +230,25 @@ try {
     !/93000004/.test(await texto(tablaSocios)), "filtro Programados (H4)");
   assert.match(await texto(tablaSocios), /Programada/);
   assert.equal(await texto("#contadorTodos"), "4");
+  const editarProducto = "editar-producto?id=9301";
+  const enviarProducto = "#editarProductoForm button[type=submit]";
+  await navegar(editarProducto);
+  await esperar(() => evaluar("document.querySelector('#stock')?.value === '5'"), "stock inicial cargado");
+  assert.equal((await solicitar({ ventaStock: true })).status, 200);
+  await elegir("#stock", "7");
+  await click(enviarProducto);
+  await esperar(async () => /Volvé a cargar/.test(await texto("#notification-container")), "conflicto de stock visible (N2)");
+  const ajustes = () => operaciones.filter(op => op.ruta === "/productos/9301");
+  assert.equal(ajustes()[0].status, 409);
+  assert.equal(ajustes()[0].comando.version, 0);
+  await cdp("Page.reload");
+  await esperar(() => evaluar("document.querySelector('#stock')?.value === '4'"), "stock tras la venta");
+  await elegir("#stock", "7");
+  await click(enviarProducto);
+  await esperar(() => ajustes().length === 2, "ajuste confirmado sobre datos actualizados (N2)");
+  assert.equal(ajustes()[1].status, 200);
+  assert.equal(ajustes()[1].comando.version, 1);
+  assert.equal(JSON.parse(ajustes()[1].body).stock, 7);
   await navegar("finanzas");
   const eliminar = `button[data-action="eliminar"][data-id="${fixture.duplicado}"]`;
   await click(eliminar);
@@ -325,6 +345,28 @@ try {
   await esperar(async () => altasDe(dni).length === 3 && (await pendientes("pago")).length === 0, "operación original resuelta (H2)");
   assert.deepEqual(altasDe(dni)[2].comando, altasDe(dni)[0].comando);
   assert.equal(contarVistas(), 2);
+  for (const { comando } of operaciones.filter(op => op.ruta === "/pagos" || op.ruta === "/pagos/vista-previa-cobertura")) {
+    for (const detalle of comando.detalles.filter(d => d.idMembresia != null)) {
+      assert.equal(detalle.cantidad, 1);
+    }
+  }
+
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+  movil = false;
+  await navegar(`editar-socio?dni=${dni}`);
+  const formularioSocio = "document.querySelector('#editarSocioForm')";
+  await esperar(() => evaluar(`Boolean(${formularioSocio}?.dataset.identidadCobertura)`), "precondición de edición de socio cargada");
+  const precondicion = await evaluar(`({ ...${formularioSocio}.dataset })`);
+  await elegir('#editarSocioForm [name="nombre"]', "Socio Editado");
+  await click('#editarSocioForm button[type="submit"]');
+  const buscarEdicion = () => operaciones.find(op => op.ruta === `/socios/${dni}`);
+  await esperar(buscarEdicion, "edición de socio enviada");
+  const edicion = buscarEdicion();
+  assert.equal(edicion.status, 200);
+  assert.equal(edicion.comando.identidadCobertura, precondicion.identidadCobertura);
+  assert.equal(edicion.comando.version, Number(precondicion.version));
+  assert.equal(JSON.parse(edicion.body).nombre, "Socio Editado");
   completado = true;
 } catch (error) {
   console.error(error);

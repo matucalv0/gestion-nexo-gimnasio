@@ -133,7 +133,8 @@ public class SocioService {
                 actual != null,
                 actual == null ? null : actual.nombrePlan(),
                 rutinaActiva, vigencia.diasContinuos(), vigencia.finContinuo(),
-                vigencia.futuras().stream().map(p -> convertirASocioMembresiaDTO(p, hoy)).toList());
+                vigencia.futuras().stream().map(p -> convertirASocioMembresiaDTO(p, hoy)).toList(),
+                socio.getVersion(), Objects.toString(socio.getIdentidadCobertura(), null));
     }
 
     private SocioDTO convertirASocioDTO(Socio socio) {
@@ -171,7 +172,7 @@ public class SocioService {
                 membresia.getNombre(),
                 membresia.getTipoMembresia(),
                 membresia.getAsistenciasPorSemana(),
-                membresia.isActivo());
+                membresia.isActivo(), membresia.getVersion());
     }
 
     private DetallePagoDTO convertirDetallePagoADTO(DetallePago detallePago) {
@@ -260,26 +261,27 @@ public class SocioService {
             }
         }
         atribucion.reevaluar(dni, afectados);
+        socioRepository.flush();
         return convertirASocioDTO(socio);
     }
 
     @Transactional
     public SocioDTO patchSocio(String dni, SocioPatchDTO socioPatch) {
-        String dniActual = dni;
-        Socio socio = bloquearSocio(dni);
+        long identidad = bloquearIdentidadSocio(dni);
+        if (!Long.toString(identidad).equals(socioPatch.getIdentidadCobertura())) {
+            throw new EdicionDesactualizadaException();
+        }
+        Socio socio = socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
+        EdicionDesactualizadaException.verificar(socioPatch.getVersion(), socio.getVersion());
 
         String dniNuevo = socioPatch.getNuevoDni();
-        if (dniNuevo != null && !dniNuevo.isBlank() && !dniNuevo.equals(dniActual)) {
+        if (dniNuevo != null && !dniNuevo.isBlank() && !dniNuevo.equals(dni)) {
             if (socioRepository.existsById(dniNuevo)) {
                 throw new ObjetoDuplicadoException("El DNI " + dniNuevo + " ya pertenece a otro socio");
             }
             // Actualizar en DB directo para que salten los CASCADE
-            socioRepository.actualizarDni(dniActual, dniNuevo);
-            // Hacer flush para que el EntityManager limpie el contexto y buscar el nuevo
-            socioRepository.flush();
-            String finalDni = dniNuevo;
-            socio = socioRepository.findById(finalDni).orElseThrow(() -> new ObjetoNoEncontradoException("socio con DNI " + finalDni));
-            dniActual = finalDni; // Actualizar variable local
+            socioRepository.actualizarDni(dni, dniNuevo);
+            socio = socioRepository.findById(dniNuevo).orElseThrow(() -> new ObjetoNoEncontradoException("socio con DNI " + dniNuevo));
         }
 
         if (socioPatch.getNombre() != null) {
@@ -302,8 +304,8 @@ public class SocioService {
             socio.setFechaNacimiento(socioPatch.getFechaNacimiento());
         }
 
-        Socio guardado = socioRepository.save(socio);
-        return convertirASocioDTO(guardado);
+        socioRepository.flush();
+        return convertirASocioDTO(socio);
     }
 
     public SocioDTO buscarSocioPorDni(String dni) {
@@ -395,8 +397,12 @@ public class SocioService {
     }
 
     private Socio bloquearSocio(String dni) {
-        socioRepository.bloquearIdentidadCobertura(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
+        bloquearIdentidadSocio(dni);
         return socioRepository.findById(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
+    }
+
+    private long bloquearIdentidadSocio(String dni) {
+        return socioRepository.bloquearIdentidadCobertura(dni).orElseThrow(() -> new ObjetoNoEncontradoException(dni));
     }
 
     /**

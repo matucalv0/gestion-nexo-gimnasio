@@ -41,7 +41,7 @@ class PagoDuracionPostgresTest {
             var ds = sandbox.dataSource();
             var flyway = Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load();
-            assertEquals(12, flyway.migrate().migrationsExecuted);
+            assertEquals(13, flyway.migrate().migrationsExecuted);
             assertTrue(flyway.validateWithResult().validationSuccessful);
             try (var c = ds.getConnection(); var s = c.createStatement()) {
                 s.executeUpdate("INSERT INTO puesto(id_puesto,nombre) VALUES (9001,'synthetic')");

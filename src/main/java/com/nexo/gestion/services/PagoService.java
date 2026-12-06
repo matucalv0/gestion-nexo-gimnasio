@@ -221,7 +221,7 @@ public class PagoService {
         var productos = bloquearProductos(dto.getDetalles().stream().map(DetallePagoCreateDTO::getIdProducto).toList());
 
         for (DetallePagoCreateDTO dDTO : dto.getDetalles()) {
-            if (dDTO.getCantidad() <= 0)
+            if (dDTO.getCantidad() == null || dDTO.getCantidad() <= 0)
                 throw new CantidadCeroDetalle();
 
             DetallePago detalle = new DetallePago();
@@ -381,9 +381,9 @@ public class PagoService {
 
         pago.setEstado(destino);
         for (DetallePago detalle : pago.getDetalles()) {
-            if (detalle.getProducto() != null && detalle.getCantidad() != null) {
+            if (detalle.getProducto() != null) {
                 Producto producto = productos.get(detalle.getProducto().getIdProducto());
-                producto.setStock(producto.getStock() + detalle.getCantidad());
+                producto.reponerStock(detalle.getCantidad());
             }
         }
         if (cobertura != null && cobertura.isActivo()) {

@@ -3,6 +3,7 @@ package com.nexo.gestion.dto;
 import jakarta.persistence.Column;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 
 import java.math.BigDecimal;
 
@@ -13,6 +14,7 @@ public class ProductoCreateDTO {
     @Column(precision = 10, scale = 2)
     private BigDecimal precioSugerido;
     @NotNull(message = "Debe ingresar una cantidad de stock inicial")
+    @PositiveOrZero(message = "El stock no puede ser negativo")
     private Integer stock;
 
 

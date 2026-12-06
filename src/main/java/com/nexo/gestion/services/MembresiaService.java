@@ -4,6 +4,7 @@ import com.nexo.gestion.dto.MembresiaCreateDTO;
 import com.nexo.gestion.dto.MembresiaDTO;
 import com.nexo.gestion.dto.MembresiaPatchDTO;
 import com.nexo.gestion.entity.Membresia;
+import com.nexo.gestion.exceptions.EdicionDesactualizadaException;
 import com.nexo.gestion.exceptions.ObjetoNoEncontradoException;
 import com.nexo.gestion.repository.MembresiaRepository;
 import org.springframework.stereotype.Service;
@@ -29,7 +30,8 @@ public class MembresiaService {
                 membresia.getNombre(),
                 membresia.getTipoMembresia(),
                 membresia.getAsistenciasPorSemana(),
-                membresia.isActivo()
+                membresia.isActivo(),
+                membresia.getVersion()
         );
     }
 
@@ -46,13 +48,14 @@ public class MembresiaService {
     public MembresiaDTO bajaMembresia(Integer id){
         Membresia membresia = membresiaRepository.findById(id).orElseThrow(() -> new ObjetoNoEncontradoException("id"));
         membresia.setActivo(false);
-        Membresia guardada = membresiaRepository.save(membresia);
-        return convertirAMembresiaDTO(guardada);
+        membresiaRepository.flush();
+        return convertirAMembresiaDTO(membresia);
     }
 
     @Transactional
     public MembresiaDTO patchMembresia(Integer id, MembresiaPatchDTO membresiaPatchDTO){
         Membresia membresia = membresiaRepository.findById(id).orElseThrow(()-> new ObjetoNoEncontradoException(String.valueOf(id)));
+        EdicionDesactualizadaException.verificar(membresiaPatchDTO.getVersion(), membresia.getVersion());
 
         if (membresiaPatchDTO.getActivo() != null){membresia.setActivo(membresiaPatchDTO.getActivo());}
         if (membresiaPatchDTO.getDuracionDias() != null) {membresia.setDuracionDias(membresiaPatchDTO.getDuracionDias());}
@@ -60,8 +63,8 @@ public class MembresiaService {
         if (membresiaPatchDTO.getPrecioSugerido() != null){membresia.setPrecioSugerido(membresiaPatchDTO.getPrecioSugerido());}
         if (membresiaPatchDTO.getTipoMembresia() != null){membresia.setTipoMembresia(membresiaPatchDTO.getTipoMembresia());}
 
-        Membresia guardada = membresiaRepository.save(membresia);
-        return convertirAMembresiaDTO(guardada);
+        membresiaRepository.flush();
+        return convertirAMembresiaDTO(membresia);
     }
 
     public MembresiaDTO buscarMembresiaPorId(Integer id){

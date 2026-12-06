@@ -36,7 +36,7 @@ class V12UpgradeTest {
                         """);
             }
             var flyway = Flyway.configure().dataSource(ds).locations("classpath:db/migration")
-                    .baselineOnMigrate(true).baselineVersion("0").load();
+                    .baselineOnMigrate(true).baselineVersion("0").target("12").load();
             assertEquals(1, flyway.migrate().migrationsExecuted);
             assertTrue(flyway.validateWithResult().validationSuccessful);
             try (var c = ds.getConnection(); var s = c.createStatement()) {

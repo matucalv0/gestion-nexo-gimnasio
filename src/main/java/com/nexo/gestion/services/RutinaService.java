@@ -1,6 +1,7 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.ObjetoDuplicadoException;
 import com.nexo.gestion.exceptions.ObjetoNoEncontradoException;
@@ -8,6 +9,7 @@ import com.nexo.gestion.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @Service
@@ -18,15 +20,17 @@ public class RutinaService {
     private final EmpleadoRepository empleadoRepository;
     private final SocioRepository socioRepository;
     private final EjercicioRepository ejercicioRepository;
+    private final SocioMembresiaRepository socioMembresiaRepository;
 
     public RutinaService(RutinaRepository rutinaRepository, RutinaDetalleRepository rutinaDetalleRepository,
             EmpleadoRepository empleadoRepository, SocioRepository socioRepository,
-            EjercicioRepository ejercicioRepository) {
+            EjercicioRepository ejercicioRepository, SocioMembresiaRepository socioMembresiaRepository) {
         this.rutinaRepository = rutinaRepository;
         this.rutinaDetalleRepository = rutinaDetalleRepository;
         this.empleadoRepository = empleadoRepository;
         this.socioRepository = socioRepository;
         this.ejercicioRepository = ejercicioRepository;
+        this.socioMembresiaRepository = socioMembresiaRepository;
 
     }
 
@@ -394,6 +398,7 @@ public class RutinaService {
 
 
         java.util.List<Rutina> asignadas = rutinaRepository.findByNombreAndSocioIsNotNull(template.getNombre());
+        LocalDate hoy = CoberturaTemporal.hoy();
 
         return asignadas.stream()
                 .map(Rutina::getSocio)
@@ -403,20 +408,21 @@ public class RutinaService {
                             .map(active -> active.getNombre().equalsIgnoreCase(template.getNombre()))
                             .orElse(false);
                 })
-                .map(this::convertirASocioResumenDTO)
+                .map(socio -> convertirASocioResumenDTO(socio, hoy))
                 .distinct()
                 .collect(java.util.stream.Collectors.toList());
     }
 
-    private SocioDTO convertirASocioResumenDTO(Socio socio) {
+    private SocioDTO convertirASocioResumenDTO(Socio socio, LocalDate hoy) {
+        boolean vigente = socioMembresiaRepository.estaActivoEnFecha(socio.getDni(), hoy);
         return new SocioDTO(
                 socio.getDni(),
                 socio.getNombre(),
                 socio.getTelefono(),
                 socio.getEmail(),
                 socio.getFechaNacimiento(),
-                socio.isActivo(),
-                null, null, null, null, false, null,
+                vigente,
+                null, null, null, null, vigente, null,
                 null // Rutina active not needed here to prevent recursion
         );
     }

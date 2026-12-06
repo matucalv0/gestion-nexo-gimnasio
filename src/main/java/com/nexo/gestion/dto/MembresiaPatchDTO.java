@@ -14,6 +14,15 @@ public class MembresiaPatchDTO {
     @JsonProperty("estado")
     private Boolean activo;
     private TipoMembresia tipoMembresia;
+    private Integer version;
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
+    }
 
     public Integer getDuracionDias() {
         return duracionDias;

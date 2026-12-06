@@ -146,6 +146,7 @@ function render() {
 
 function abrirModal(descuento = null) {
   dom.form.reset();
+  dom.version = descuento?.version;
 
   if (descuento) {
     dom.modalTitle.textContent = "Editar Descuento";
@@ -200,7 +201,8 @@ async function guardarDescuento(e) {
         body: JSON.stringify(data),
       });
     } else {
-      // Para update necesitamos el ID
+      if (dom.version == null) return Alerta.warning("Volvé a cargar los descuentos antes de editar");
+      data.version = dom.version;
       res = await authFetch(`/descuentos/${id}`, {
         method: "PUT",
         body: JSON.stringify(data),

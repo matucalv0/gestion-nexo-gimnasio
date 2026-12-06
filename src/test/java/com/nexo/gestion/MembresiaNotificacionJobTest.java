@@ -1,5 +1,6 @@
 package com.nexo.gestion;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.entity.Membresia;
 import com.nexo.gestion.entity.Socio;
 import com.nexo.gestion.entity.SocioMembresia;
@@ -39,11 +40,11 @@ public class MembresiaNotificacionJobTest {
 
     @Test
     void procesarMembresiasPorVencer_sinMembresias_noEnviaEmails() {
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = CoberturaTemporal.hoy();
         when(socioMembresiaRepository.findMembresiasPorVencerEnFecha(hoy.plusDays(3)))
                 .thenReturn(Collections.emptyList());
 
-        int total = membresiaNotificacionJob.procesarMembresiasPorVencer(hoy);
+        int total = membresiaNotificacionJob.ejecutarCorridaDiaria().enviadosPorVencer();
 
         assertEquals(0, total);
         verify(emailService, never()).enviarMailHtml(anyString(), anyString(), anyString());
@@ -51,7 +52,7 @@ public class MembresiaNotificacionJobTest {
 
     @Test
     void procesarMembresiasPorVencer_conMembresiasValidas_enviaEmails() {
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = CoberturaTemporal.hoy();
         LocalDate vencimiento = hoy.plusDays(3);
 
         Socio socio1 = new Socio("11111111", "Juan Perez", "123456", "juan@test.com", LocalDate.of(1990, 1, 1));
@@ -70,7 +71,7 @@ public class MembresiaNotificacionJobTest {
         when(emailService.enviarMailHtml(anyString(), anyString(), anyString()))
                 .thenReturn(true);
 
-        int total = membresiaNotificacionJob.procesarMembresiasPorVencer(hoy);
+        int total = membresiaNotificacionJob.ejecutarCorridaDiaria().enviadosPorVencer();
 
         assertEquals(2, total);
         verify(emailService, times(2)).enviarMailHtml(anyString(), contains("en 3 días"), anyString());
@@ -78,7 +79,7 @@ public class MembresiaNotificacionJobTest {
 
     @Test
     void procesarMembresiasPorVencer_siUnEnvioFalla_continuaConLosOtros() {
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = CoberturaTemporal.hoy();
         LocalDate vencimiento = hoy.plusDays(3);
 
         Socio socio1 = new Socio("11111111", "Juan Perez", "123456", "invalido@", LocalDate.of(1990, 1, 1));
@@ -99,7 +100,7 @@ public class MembresiaNotificacionJobTest {
         when(emailService.enviarMailHtml(eq("invalido@"), anyString(), anyString())).thenReturn(false);
         when(emailService.enviarMailHtml(eq("ana@test.com"), anyString(), anyString())).thenReturn(true);
 
-        int total = membresiaNotificacionJob.procesarMembresiasPorVencer(hoy);
+        int total = membresiaNotificacionJob.ejecutarCorridaDiaria().enviadosPorVencer();
 
         assertEquals(1, total);
         verify(emailService, times(2)).enviarMailHtml(anyString(), anyString(), anyString());
@@ -107,7 +108,7 @@ public class MembresiaNotificacionJobTest {
 
     @Test
     void procesarMembresiasVencidas_conMembresiasValidas_enviaEmails() {
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = CoberturaTemporal.hoy();
         LocalDate vencida = hoy.minusDays(1);
 
         Socio socio = new Socio("33333333", "Carlos Garcia", "777888", "carlos@test.com", LocalDate.of(1988, 3, 3));
@@ -122,7 +123,7 @@ public class MembresiaNotificacionJobTest {
         when(emailService.enviarMailHtml(anyString(), anyString(), anyString()))
                 .thenReturn(true);
 
-        int total = membresiaNotificacionJob.procesarMembresiasVencidas(hoy);
+        int total = membresiaNotificacionJob.ejecutarCorridaDiaria().enviadosVencidos();
 
         assertEquals(1, total);
         verify(emailService, times(1)).enviarMailHtml(eq("carlos@test.com"), contains("finalizado"), anyString());
@@ -130,7 +131,7 @@ public class MembresiaNotificacionJobTest {
 
     @Test
     void ejecutarNotificacionesDiarias_ejecutaAmbosProcesos() {
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = CoberturaTemporal.hoy();
         when(socioMembresiaRepository.findMembresiasPorVencerEnFecha(any(LocalDate.class)))
                 .thenReturn(Collections.emptyList());
         when(socioMembresiaRepository.findMembresiasVencidasEnFecha(any(LocalDate.class), any(LocalDate.class)))

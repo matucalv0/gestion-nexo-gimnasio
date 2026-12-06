@@ -1,10 +1,16 @@
 package com.nexo.gestion.dto;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
-
+import java.io.IOException;
 import java.math.BigDecimal;
 
 public class DetallePagoCreateDTO {
+    @JsonDeserialize(using = CantidadEntera.class)
     private Integer cantidad;
     private BigDecimal precioUnitario;
     private Integer idProducto;
@@ -61,5 +67,19 @@ public class DetallePagoCreateDTO {
 
     public void setIdSocio(String idSocio) {
         this.idSocio = idSocio;
+    }
+
+    public static class CantidadEntera extends JsonDeserializer<Integer> {
+        @Override
+        public Integer deserialize(JsonParser parser, DeserializationContext contexto) throws IOException {
+            if (!parser.hasToken(JsonToken.VALUE_NUMBER_FLOAT)) {
+                return contexto.readValue(parser, Integer.class);
+            }
+            try {
+                return parser.getDecimalValue().intValueExact();
+            } catch (ArithmeticException e) {
+                return contexto.reportInputMismatch(Integer.class, "La cantidad debe ser un entero válido");
+            }
+        }
     }
 }

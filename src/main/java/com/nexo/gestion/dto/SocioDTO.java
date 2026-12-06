@@ -22,13 +22,15 @@ public record SocioDTO(
                 RutinaDTO rutinaActiva,
                 Integer diasCoberturaContinua,
                 LocalDate finCoberturaContinua,
-                List<SocioMembresiaDTO> contratacionesFuturas) {
+                List<SocioMembresiaDTO> contratacionesFuturas,
+                Integer version,
+                String identidadCobertura) {
     public SocioDTO(String dni, String nombre, String telefono, String email, LocalDate fechaNacimiento,
                     boolean activo, Integer diasRestantes, Integer diasVencidos, LocalDate fechaVencimientoMembresia,
                     LocalDate ultimaMembresiaVencimiento, boolean tieneMembresiaVigente,
                     String nombreMembresia, RutinaDTO rutinaActiva) {
         this(dni, nombre, telefono, email, fechaNacimiento, activo, diasRestantes, diasVencidos,
                 fechaVencimientoMembresia, ultimaMembresiaVencimiento, tieneMembresiaVigente, nombreMembresia,
-                rutinaActiva, null, null, List.of());
+                rutinaActiva, null, null, List.of(), null, null);
     }
 }

@@ -16,5 +16,6 @@ public record MembresiaDTO(
         String nombre,
         TipoMembresia tipoMembresia,
         Integer asistenciasPorSemana,
-        boolean estado
+        boolean estado,
+        Integer version
 ) {}

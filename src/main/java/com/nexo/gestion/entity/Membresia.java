@@ -30,6 +30,13 @@ public class Membresia {
     private String nombre;
     private boolean activo;
 
+    @Version
+    private Integer version;
+
+    public Integer getVersion() {
+        return version;
+    }
+
     //agregar constraint en la bd, nombre y tipoMembresia
 
     @OneToMany(mappedBy = "membresia")
