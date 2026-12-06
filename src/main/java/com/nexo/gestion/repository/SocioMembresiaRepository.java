@@ -54,6 +54,9 @@ AND sm.fechaHasta >= CURRENT_DATE
     @EntityGraph(attributePaths = {"membresia"})
     List<SocioMembresia> findBySocioDniOrderByFechaInicioAsc(@NotBlank String dni);
 
+    // Para reprogramar: cargar los planes heredados solo después de bloquear el catálogo.
+    List<SocioMembresia> findBySocioDniOrderByFechaInicioAscIdSmAsc(String dni);
+
     @EntityGraph(attributePaths = {"membresia", "socio"})
     List<SocioMembresia> findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(List<String> dnis);
 

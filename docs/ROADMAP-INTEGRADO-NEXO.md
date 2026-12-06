@@ -1,6 +1,6 @@
 # Roadmap integrado de estabilización Nexo
 
-> **Estado vigente:** CON-H7, N1.1 y el dominio integrado N1.2–N1.4 están **APPROVED exclusivamente en el entorno experimental**. N2 y sus cuatro hallazgos de revisión H1–H4 también están **APPROVED en ese alcance**, según la revisión independiente aceptada por el usuario. N3.1 y sus hallazgos H1–H6 recibieron **APPROVED definitivo** para el diagnóstico en su alcance documentado. D1–D6 quedan implementadas y verificadas en el entorno experimental. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
+> **Estado vigente:** CON-H7, N1.1 y el dominio integrado N1.2–N1.4 están **APPROVED exclusivamente en el entorno experimental**. N2 y sus cuatro hallazgos de revisión H1–H4 también están **APPROVED en ese alcance**, según la revisión independiente aceptada por el usuario. N3.1 y sus hallazgos H1–H6 recibieron **APPROVED definitivo** para el diagnóstico en su alcance documentado. D1–D6 quedan implementadas y verificadas en el entorno experimental; D7 y D8 están **APPROVED** en ese mismo alcance. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
 
 ## Estado y límites
 
@@ -51,6 +51,16 @@ parcial, error de cierre y creación concurrente del destino. La publicación
 atómica sin reemplazo requiere soporte de enlaces duros; si no está disponible,
 aborta. No se consultó producción ni se autorizó desplegar; V1–V13 y las
 aprobaciones experimentales anteriores se conservan.
+
+### D7 y D8 · Reprogramación abonada y cupos históricos
+
+**Cierre: APPROVED en entorno experimental.** D7 permite al ADMIN previsualizar y adelantar el primer contrato futuro elegible ya abonado, con confirmación ligada al estado, sin otro cobro y conservando identidad y duración; la cadena afectada se registra y las asistencias se reevalúan. D8 usa el cupo vigente del plan asociado para contratos históricos sin snapshot, según confirmación del propietario; los contratos con snapshot conservan sus condiciones congeladas. Para históricos, un cambio posterior de catálogo afecta el cupo. No se rellenan snapshots ni se ejecutan atribuciones masivas.
+
+La revisión independiente aprobó D7 y detectó en D8 una disponibilidad sobreestimada para una asistencia histórica sin `id_sm`. La corrección comparte el cálculo de atribución con el registro, sin aplicar cambios durante la consulta; la revisión focal posterior emitió **APPROVED** y cerró ese único hallazgo.
+
+**Evidencia experimental previa:** `ReprogramacionPostgresTest`, `PagoDuracionPostgresTest`, `MembresiasFrontendTest` con Chromium y dos métodos de `AnulacionAsistenciaPostgresTest` pasaron sobre PostgreSQL 14.24 descartable protegido. Tras la corrección D8, se reprodujo primero el fallo 0 esperado / 1 obtenido y pasaron `disponibilidadConsideraAsistenciaHistoricaSinAtribuir` y `reconstruccionAtribucionYContiendaSobreServiciosReales`; la revisión independiente volvió a ejecutar ambos con resultado favorable. Los casos incluyen igualdad de registros al consultar, snapshot, empate e ilimitado. Estas evidencias no equivalen a una validación del JAR definitivo ni a una autorización productiva.
+
+**Siguiente paso:** construir el JAR definitivo y completar N4.1. Los ejecutores anteriores no verifican D7/D8; el procedimiento y los pasos manuales sintéticos están en [scripts/n41/README.md](../scripts/n41/README.md). V1–V13 permanecen intactas respecto de `f8b08c60c4b2d6d5662081cb705684a28a8cb01e`.
 
 **Pendientes reservados para N3:**
 

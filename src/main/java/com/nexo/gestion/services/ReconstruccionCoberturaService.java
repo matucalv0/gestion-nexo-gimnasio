@@ -40,6 +40,9 @@ class ReconstruccionCoberturaService {
         var porId = historial.stream().collect(Collectors.toMap(SocioMembresia::getIdSm, Function.identity()));
         var movimientos = new LinkedHashMap<Integer, Movimiento>();
         for (var previo : contratos.movimientosDelPago(pago)) {
+            // Una reprogramación administrativa cita el pago del propio contrato.
+            // La compra original solo puede mover contratos de otros pagos.
+            if (eliminado.getIdSm().equals(previo.getIdContrato()) && "REPROGRAMACION".equals(previo.getOperacion())) continue;
             var contrato = porId.get(previo.getIdContrato());
             if (contrato == null) {
                 throw rechazar(eliminado, "El historial contractual no coincide con el socio", List.of());
@@ -69,6 +72,47 @@ class ReconstruccionCoberturaService {
         return List.copyOf(movimientos.values());
     }
 
+    List<Movimiento> prepararAdelanto(SocioMembresia objetivo, List<SocioMembresia> historial, LocalDate hoy) {
+        var futuros = historial.stream().filter(SocioMembresia::isActivo)
+                .filter(p -> p.getFechaHasta() == null || !p.getFechaHasta().isBefore(hoy)
+                        || p.getFechaInicio() == null || p.getFechaInicio().isAfter(p.getFechaHasta()))
+                .toList();
+        LocalDate finAnterior = null;
+        for (var contrato : futuros) {
+            var inicio = contrato.getFechaInicio();
+            var fin = contrato.getFechaHasta();
+            if (inicio == null || fin == null || fin.equals(LocalDate.MAX) || fin.isBefore(inicio) || !inicio.isAfter(hoy)
+                    || finAnterior != null && !inicio.isAfter(finAnterior)) {
+                throw rechazar(objetivo, "Hay cobertura vigente, fechas no verificables o períodos superpuestos", List.of());
+            }
+            finAnterior = fin;
+        }
+        if (futuros.isEmpty() || !futuros.get(0).equals(objetivo)) {
+            throw rechazar(objetivo, "Solo se puede adelantar el primer contrato futuro activo", List.of());
+        }
+
+        var movimientos = new LinkedHashMap<Integer, Movimiento>();
+        LocalDate siguienteOriginal = objetivo.getFechaInicio();
+        LocalDate siguienteNuevo = hoy;
+        for (var contrato : futuros) {
+            if (!contrato.getFechaInicio().equals(siguienteOriginal)) break;
+            if (contrato != objetivo && contrato.getModalidadInicio() == ModalidadInicio.PERSONALIZADA) {
+                throw rechazar(objetivo, "La cadena incluye una fecha posterior expresamente acordada", List.of());
+            }
+            var movimiento = trasladar(contrato, siguienteNuevo);
+            movimientos.put(contrato.getIdSm(), movimiento);
+            siguienteOriginal = contrato.getFechaHasta().plusDays(1);
+            siguienteNuevo = movimiento.fin().plusDays(1);
+        }
+        validarOrden(objetivo, futuros, movimientos);
+        return List.copyOf(movimientos.values());
+    }
+
+    private Movimiento trasladar(SocioMembresia contrato, LocalDate inicio) {
+        int dias = Math.toIntExact(ChronoUnit.DAYS.between(contrato.getFechaInicio(), contrato.getFechaHasta()) + 1);
+        return new Movimiento(contrato, inicio, CoberturaTemporal.fin(inicio, dias));
+    }
+
     private void desplazarCadena(SocioMembresia eliminado, LocalDate hoy, List<SocioMembresia> restantes,
                                  Map<Integer, Movimiento> movimientos) {
         LocalDate antes = eliminado.getFechaHasta().plusDays(1);
@@ -91,9 +135,8 @@ class ReconstruccionCoberturaService {
             if (restaurado != null) {
                 despues = restaurado.fin().plusDays(1);
             } else if (despues.isBefore(inicio) || !inicio.isAfter(hoy)) {
-                int dias = Math.toIntExact(ChronoUnit.DAYS.between(inicio, contrato.getFechaHasta()) + 1);
                 LocalDate inicioPropuesto = inicio.isAfter(hoy) ? despues : eliminado.getFechaInicio();
-                var ajuste = new Movimiento(contrato, inicioPropuesto, CoberturaTemporal.fin(inicioPropuesto, dias));
+                var ajuste = trasladar(contrato, inicioPropuesto);
                 if (!inicio.isAfter(hoy) || contrato.getModalidadInicio() == ModalidadInicio.PERSONALIZADA) {
                     throw rechazar(eliminado, "El siguiente contrato ya inició o tiene fecha expresamente acordada", List.of(ajuste));
                 }
@@ -127,12 +170,16 @@ class ReconstruccionCoberturaService {
 
     void aplicar(int pago, List<Movimiento> movimientos) {
         for (var movimiento : movimientos) {
-            var periodo = movimiento.contrato();
-            contratos.registrarCambio(periodo.getIdSm(), pago, "RECONSTRUCCION", periodo.getFechaInicio(),
-                    periodo.getFechaHasta(), movimiento.inicio(), movimiento.fin(), true);
-            periodo.setFechaInicio(movimiento.inicio());
-            periodo.setFechaHasta(movimiento.fin());
+            aplicar(pago, movimiento, "RECONSTRUCCION");
         }
+    }
+
+    void aplicar(int pago, Movimiento movimiento, String operacion) {
+        var periodo = movimiento.contrato();
+        contratos.registrarCambio(periodo.getIdSm(), pago, operacion, periodo.getFechaInicio(),
+                periodo.getFechaHasta(), movimiento.inicio(), movimiento.fin(), true);
+        periodo.setFechaInicio(movimiento.inicio());
+        periodo.setFechaHasta(movimiento.fin());
     }
 
     private ConfirmacionCoberturaException rechazar(SocioMembresia eliminado, String motivo,

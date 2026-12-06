@@ -20,23 +20,25 @@ class AtribucionAsistenciaService {
         this.contratos = contratos;
     }
 
-    // La bolsa existente es por período (ceil(cupo semanal * días contratados / 7)).
-    // Un snapshot ausente no acredita cupo. Un cupo nulo o cero en un snapshot sí
-    // conserva la semántica de plan ilimitado.
     static long cupo(SocioMembresia contrato) {
-        if (contrato.getDuracionContratada() == null) return 0;
-        Integer semanal = contrato.getCupoSemanalContratado();
-        if (semanal == null || semanal == 0) return Long.MAX_VALUE;
-        if (semanal < 0) return 0;
-        return (semanal * (long) contrato.getDuracionContratada() + 6) / 7;
+        return CondicionesAsistencia.resolver(contrato).map(CondicionesAsistencia::cupoTotal).orElse(0L);
     }
 
     // Se ejecuta dentro de la transacción que retiene la fila estable del socio.
     void reevaluar(String dni, List<Periodo> afectados) {
-        if (afectados.isEmpty()) return;
+        calcular(dni, afectados, true);
+    }
+
+    Map<Integer, Long> consumoEfectivo(String dni, LocalDate fecha) {
+        return calcular(dni, List.of(new Periodo(fecha, fecha)), false);
+    }
+
+    private Map<Integer, Long> calcular(String dni, List<Periodo> afectados, boolean aplicar) {
+        if (afectados.isEmpty()) return Map.of();
         var candidatos = contratos.findBySocioDniOrderByFechaInicioAsc(dni).stream()
-                .filter(SocioMembresia::isActivo).filter(p -> p.getFechaHasta() != null && cupo(p) > 0)
-                .filter(p -> !p.getFechaHasta().isBefore(p.getFechaInicio()))
+                .filter(SocioMembresia::isActivo)
+                .filter(p -> p.getFechaHasta() != null && p.getFechaInicio() != null)
+                .filter(p -> !p.getFechaHasta().isBefore(p.getFechaInicio()) && cupo(p) > 0)
                 .sorted(Comparator.comparing(SocioMembresia::getFechaHasta)
                         .thenComparing(SocioMembresia::getFechaInicio, Comparator.reverseOrder())
                         .thenComparing(SocioMembresia::getIdSm))
@@ -70,8 +72,9 @@ class AtribucionAsistenciaService {
             var asignado = primero == null ? null : elegibles.stream()
                     .filter(p -> p.getFechaHasta().equals(primero.getFechaHasta()) && Objects.equals(p, asistencia.getContrato()))
                     .findFirst().orElse(primero);
-            asistencia.atribuir(asignado);
+            if (aplicar) asistencia.atribuir(asignado);
             if (asignado != null) usados.merge(asignado.getIdSm(), 1L, Long::sum);
         }
+        return usados;
     }
 }

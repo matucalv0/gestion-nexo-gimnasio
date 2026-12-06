@@ -34,6 +34,7 @@ class MembresiasFrontendTest {
     private static final String B = "93000002";
     private static final String C = "93000003";
     private static final String D = "93000004";
+    private static final String E = "93000005";
 
     @Test
     void navegadorUsaLosFlujosRealesSobrePostgresProtegido() throws Exception {
@@ -81,10 +82,25 @@ class MembresiasFrontendTest {
                     VALUES (9301,'Plan experimental',30,200,true,'FUNCIONAL',2),
                            (9302,'Plan de un día',1,200,true,'FUNCIONAL',NULL)
                     """);
-            for (String dni : List.of(A, B, C, D)) {
+            for (String dni : List.of(A, B, C, D, E)) {
                 s.executeUpdate("INSERT INTO socio(dni,nombre,telefono,email,fecha_nacimiento,activo) VALUES ('"
                         + dni + "','Socio de prueba','" + dni + "','" + dni + "@example.invalid','2000-01-01',false)");
             }
+            try (var q = c.prepareStatement("""
+                    INSERT INTO socio_membresia(id_sm,dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES (9390,'93000005',9301,?,?,200,true)
+                    """)) {
+                q.setObject(1, hoy.plusDays(5));
+                q.setObject(2, hoy.plusDays(34));
+                q.executeUpdate();
+            }
+            s.executeUpdate("""
+                    INSERT INTO pago(id_pago,estado,dni_socio,dni_empleado,id_mediopago,monto)
+                    VALUES (9390,'PAGADO','93000005','93999999',9301,200)
+                    """);
+            s.executeUpdate("""
+                    INSERT INTO detalle_pago(id_pago,numero,id_sm,cantidad,precio_unitario) VALUES (9390,1,9390,1,200)
+                    """);
             try (var q = c.prepareStatement("""
                     INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
                     VALUES ('93000004',9302,?,?,200,true)
@@ -147,8 +163,10 @@ class MembresiasFrontendTest {
                         case "GET" -> path.matches("/(membresias|productos|empleados|mediosdepago|descuentos/activos|dashboard|asistencias|socios|actuator/health)")
                                 || path.equals("/productos/9301")
                                 || path.matches("/(finanzas|asistencias/estadisticas|pagos/\\d+)(/[a-z-]+)*")
-                                || path.matches("/socios/(9300000[1234](/[a-z-]+)?|inactivos|search)");
-                        case "POST" -> path.equals("/pagos") || path.equals("/pagos/vista-previa-cobertura");
+                                || path.matches("/socios/(9300000[12345](/[a-z-]+)?|inactivos|search)")
+                                || path.matches("/socios/9300000[12345]/membresias/\\d+/reprogramacion/vista-previa");
+                        case "POST" -> path.equals("/pagos") || path.equals("/pagos/vista-previa-cobertura")
+                                || path.equals("/socios/93000005/membresias/9390/reprogramacion");
                         case "DELETE" -> path.equals("/pagos/" + fixture.get("duplicado"));
                         case "PATCH" -> path.matches("/pagos/\\d+/anular") || path.equals("/productos/9301")
                                 || path.equals("/socios/" + D);
@@ -158,7 +176,7 @@ class MembresiasFrontendTest {
                     var req = request(HttpMethod.valueOf(method), uri).cookie(new Cookie("jwt", jwt));
                     if (call.has("body")) {
                         String body = call.get("body").asText();
-                        if (method.equals("POST")) {
+                        if (method.equals("POST") && path.startsWith("/pagos")) {
                             assertTrue(List.of(A, B, C, D).contains(mapper.readTree(body).path("dniSocio").asText()));
                         }
                         req.contentType("application/json").content(body);
@@ -219,6 +237,18 @@ class MembresiasFrontendTest {
                 assertTrue(r.next());
                 assertEquals(hoy.plusDays(5), r.getObject(1, LocalDate.class));
                 assertEquals(hoy.plusDays(34), r.getObject(2, LocalDate.class));
+                assertFalse(r.next());
+            }
+            try (var r = s.executeQuery("""
+                    SELECT p.monto,sm.id_sm,sm.fecha_inicio,sm.inicio_contratado
+                    FROM pago p JOIN detalle_pago d USING(id_pago) JOIN socio_membresia sm USING(id_sm)
+                    WHERE p.dni_socio='93000005'
+                    """)) {
+                assertTrue(r.next());
+                assertEquals(200, r.getInt(1));
+                assertEquals(9390, r.getInt(2));
+                assertEquals(hoy, r.getObject(3, LocalDate.class));
+                assertNull(r.getObject(4));
                 assertFalse(r.next());
             }
         }

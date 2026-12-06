@@ -38,6 +38,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AnulacionAsistenciaPostgresTest {
     @Test
+    void disponibilidadConsideraAsistenciaHistoricaSinAtribuir() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            sandbox.initializeMarker();
+            var ds = sandbox.dataSource();
+            Flyway.configure().dataSource(ds).locations("classpath:db/migration")
+                    .baselineOnMigrate(true).baselineVersion("0").load().migrate();
+            sembrar(ds);
+            try (var context = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
+                var l = new Laboratorio(ds, context.getBean(PagoService.class), context.getBean(SocioService.class),
+                        new TransactionTemplate(context.getBean(PlatformTransactionManager.class)),
+                        context.getBean(EntityManager.class), CoberturaTemporal.hoy());
+                asistenciaSinSnapshot(l);
+                disponibilidadSnapshotYEmpate(l);
+                disponibilidadIlimitada(l);
+            }
+        }
+    }
+
+    @Test
     void revisionFocalizadaContratoCompartidoYFechaComercial() throws Exception {
         try (var sandbox = PostgresSandbox.start()) {
             sandbox.initializeMarker();
@@ -439,10 +458,71 @@ class AnulacionAsistenciaPostgresTest {
             assertEquals(1, q.executeUpdate());
         }
         insertarAsistencia(l, dni, l.hoy.minusDays(1), "VALIDA");
+        var antes = estadoDisponibilidad(l, dni);
+        assertEquals(0, l.socios.asistenciasDisponibles(dni));
+        assertEquals(antes, estadoDisponibilidad(l, dni));
         l.socios.registrarAsistencia(dni);
-        assertEquals(1, numero(l, "SELECT count(*) FROM asistencia WHERE dni='" + dni + "' AND estado_asistencia='VALIDA' AND id_sm IS NULL"));
+        // La visita anterior consume la única asistencia del período heredado de siete días.
+        assertEquals(1, numero(l, "SELECT count(*) FROM asistencia WHERE dni='" + dni + "' AND estado_asistencia='VALIDA' AND id_sm IS NOT NULL"));
         assertEquals(1, numero(l, "SELECT count(*) FROM asistencia WHERE dni='" + dni + "' AND estado_asistencia='PENDIENTE' AND id_sm IS NULL"));
         assertEquals(0, l.socios.asistenciasDisponibles(dni));
+    }
+
+    private static String estadoDisponibilidad(Laboratorio l, String dni) throws SQLException {
+        return valor(l, """
+                SELECT json_build_object(
+                    'socio', (SELECT row_to_json(s) FROM socio s WHERE dni='%s'),
+                    'contratos', (SELECT json_agg(sm ORDER BY id_sm) FROM socio_membresia sm WHERE dni_socio='%s'),
+                    'asistencias', (SELECT json_agg(a ORDER BY fecha_hora) FROM asistencia a WHERE dni='%s'),
+                    'movimientos', (SELECT json_agg(c ORDER BY id) FROM cambio_cobertura c)
+                )::text
+                """.formatted(dni, dni, dni));
+    }
+
+    private static void disponibilidadSnapshotYEmpate(Laboratorio l) throws SQLException {
+        String dni = dni(1);
+        try (var c = l.ds.getConnection(); var s = c.createStatement()) {
+            // Catálogo ilimitado, snapshots limitados: el empate conserva la atribución previa.
+            s.executeUpdate("""
+                    INSERT INTO socio_membresia(id_sm,dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo,
+                        inicio_contratado,fin_contratado,duracion_contratada,nombre_plan_contratado,
+                        tipo_contratado,cupo_semanal_contratado,modalidad_inicio)
+                    VALUES (9201,'%s',9102,'%s','%s',100,true,'%s','%s',7,'Snapshot','FUNCIONAL',1,'HOY'),
+                           (9202,'%s',9102,'%s','%s',100,true,'%s','%s',7,'Snapshot','FUNCIONAL',1,'HOY')
+                    """.formatted(dni, l.hoy.minusDays(2), l.hoy.plusDays(4), l.hoy.minusDays(2), l.hoy.plusDays(4),
+                    dni, l.hoy.minusDays(2), l.hoy.plusDays(4), l.hoy.minusDays(2), l.hoy.plusDays(4)));
+            s.executeUpdate("""
+                    INSERT INTO asistencia(dni,fecha_hora,estado_asistencia,id_sm)
+                    VALUES ('%s','%s 15:00:00','VALIDA',9202)
+                    """.formatted(dni, l.hoy.minusDays(1)));
+        }
+        var antes = estadoDisponibilidad(l, dni);
+        assertEquals(1, l.socios.asistenciasDisponibles(dni));
+        assertEquals(antes, estadoDisponibilidad(l, dni));
+        l.socios.registrarAsistencia(dni);
+        assertEquals(9202, numero(l, "SELECT id_sm FROM asistencia WHERE dni='" + dni
+                + "' AND fecha_arg(fecha_hora)='" + l.hoy.minusDays(1) + "'"));
+        assertEquals(9201, numero(l, "SELECT id_sm FROM asistencia WHERE dni='" + dni
+                + "' AND fecha_arg(fecha_hora)='" + l.hoy + "' AND estado_asistencia='VALIDA'"));
+        assertEquals(0, l.socios.asistenciasDisponibles(dni));
+    }
+
+    private static void disponibilidadIlimitada(Laboratorio l) throws SQLException {
+        String dni = dni(2);
+        try (var c = l.ds.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("""
+                    INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES ('%s',9102,'%s','%s',100,true)
+                    """.formatted(dni, l.hoy.minusDays(2), l.hoy.plusDays(4)));
+        }
+        insertarAsistencia(l, dni, l.hoy.minusDays(1), "PENDIENTE");
+        var antes = estadoDisponibilidad(l, dni);
+        assertEquals(Integer.MAX_VALUE, l.socios.asistenciasDisponibles(dni));
+        assertEquals(antes, estadoDisponibilidad(l, dni));
+        l.socios.registrarAsistencia(dni);
+        assertEquals(2, numero(l, "SELECT count(*) FROM asistencia WHERE dni='" + dni
+                + "' AND estado_asistencia='VALIDA' AND id_sm IS NOT NULL"));
+        assertEquals(Integer.MAX_VALUE, l.socios.asistenciasDisponibles(dni));
     }
 
     private static void reevaluacionTrasReemplazo(Laboratorio l) throws SQLException {

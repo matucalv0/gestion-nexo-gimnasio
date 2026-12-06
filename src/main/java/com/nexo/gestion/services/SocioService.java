@@ -452,12 +452,13 @@ public class SocioService {
         var actuales = socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(List.of(dni))
                 .stream().filter(p -> p.cubre(hoy)).toList();
         if (actuales.isEmpty()) throw new MembresiaVencidaException();
+        var consumo = atribucion.consumoEfectivo(dni, hoy);
         long disponibles = 0;
         for (var contrato : actuales) {
             long cupo = AtribucionAsistenciaService.cupo(contrato);
             if (cupo == Long.MAX_VALUE) return Integer.MAX_VALUE;
             if (cupo > 0) {
-                long consumidas = asistenciaRepository.countByContratoIdSm(contrato.getIdSm());
+                long consumidas = consumo.getOrDefault(contrato.getIdSm(), 0L);
                 disponibles = Math.min(Integer.MAX_VALUE, disponibles + Math.max(cupo - consumidas, 0));
             }
         }

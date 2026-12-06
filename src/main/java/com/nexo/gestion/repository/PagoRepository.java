@@ -34,6 +34,14 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             """, nativeQuery = true)
     boolean existeOtroPagoNoTerminal(int idContrato, int idPago);
 
+    @Query(value = """
+            SELECT DISTINCT p.id_pago FROM detalle_pago d JOIN pago p ON p.id_pago = d.id_pago
+            WHERE d.id_sm = :idContrato
+              AND p.estado IS DISTINCT FROM 'ANULADO' AND p.estado IS DISTINCT FROM 'ELIMINADO'
+            ORDER BY p.id_pago
+            """, nativeQuery = true)
+    List<Integer> pagosNoTerminalesDelContrato(int idContrato);
+
     @Query(value = "SELECT DISTINCT id_producto FROM detalle_pago WHERE id_pago=:id AND id_producto IS NOT NULL",
             nativeQuery = true)
     List<Integer> productosDelPago(int id);

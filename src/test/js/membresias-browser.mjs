@@ -223,13 +223,13 @@ try {
   await navegar("socios");
   const tablaSocios = "#tablaSociosMasterBody";
   await esperar(async () => /93000002/.test(await texto(tablaSocios)), "socio futuro incluido en Todos (H4)");
-  assert.equal(await texto("#contadorTodos"), "4");
-  assert.equal(await texto("#contadorFuturos"), "1");
+  assert.equal(await texto("#contadorTodos"), "5");
+  assert.equal(await texto("#contadorFuturos"), "2");
   await click('#segmentedControl button[data-value="FUTUROS"]');
   await esperar(async () => /93000002/.test(await texto(tablaSocios)) &&
     !/93000004/.test(await texto(tablaSocios)), "filtro Programados (H4)");
   assert.match(await texto(tablaSocios), /Programada/);
-  assert.equal(await texto("#contadorTodos"), "4");
+  assert.equal(await texto("#contadorTodos"), "5");
   const editarProducto = "editar-producto?id=9301";
   const enviarProducto = "#editarProductoForm button[type=submit]";
   await navegar(editarProducto);
@@ -367,6 +367,27 @@ try {
   assert.equal(edicion.comando.identidadCobertura, precondicion.identidadCobertura);
   assert.equal(edicion.comando.version, Number(precondicion.version));
   assert.equal(JSON.parse(edicion.body).nombre, "Socio Editado");
+
+  const destino = "93000005";
+  const reprogramar = '[data-contrato="9390"] [data-accion="reprogramar"]';
+  const confirmarReprogramacion = '[data-accion="confirmar-reprogramacion"]';
+  const reprogramaciones = () => operaciones.filter(op => op.ruta.endsWith("/reprogramacion"));
+  await navegar(`socio-detalle?dni=${destino}`);
+  await click(reprogramar);
+  assert.match(await texto('[data-contrato="9390"]'), /condiciones del plan no registradas/);
+  assert.match(await texto('[data-contrato="9390"] [role="status"]'),
+    /ya abonada · Cobro adicional: \$0[\s\S]*Contrato #9390 \(30 días\): .* → .*Cupo: 2 por semana \(plan asociado\)/);
+  assert.equal(reprogramaciones().length, 0);
+  await click('[data-accion="cancelar-reprogramacion"]');
+  assert.equal(await visible(confirmarReprogramacion), false);
+  await click(reprogramar);
+  await click(confirmarReprogramacion);
+  await esperar(async () => (await texto("#diasCoberturaContinua")).trim() === "30 días", "cobertura reprogramada");
+  await esperar(async () => (await texto("#cupoDisponible")).trim() === "9", "cupo tras la reprogramación");
+  assert.equal(reprogramaciones().length, 1);
+  assert.equal(reprogramaciones()[0].status, 204);
+  assert.equal(altasDe(destino).length, 0);
+  assert.equal(await visible(reprogramar), false);
   completado = true;
 } catch (error) {
   console.error(error);
@@ -380,6 +401,7 @@ try {
   server.closeAllConnections();
   server.close();
   browser.kill();
+  await cola;
   await rm(perfil, { recursive: true, force: true, maxRetries: 4 }).catch(() => {});
   if (completado) process.stdout.write('{"done":true}\n');
   process.exitCode = completado ? 0 : 1;

@@ -1,4 +1,4 @@
-import { checkAuth } from "../auth/auth.js";
+import { checkAuth, getCurrentUser } from "../auth/auth.js";
 import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { formatDate, formatDateTime } from "../utils/date-utils.js";
@@ -262,7 +262,12 @@ async function cargarMembresiaVigente(dni) {
     const futuras = contratos.filter(c => c.estadoCobertura === "FUTURA");
     const historicas = contratos.filter(c => !vigentes.includes(c) && !futuras.includes(c)).reverse();
     container.replaceChildren();
-    for (const contrato of [...vigentes, ...futuras, ...historicas]) renderMembresiaCard(container, contrato);
+    for (const contrato of [...vigentes, ...futuras, ...historicas]) {
+      const card = renderMembresiaCard(container, contrato);
+      if (!vigentes.length && contrato === futuras[0] && getCurrentUser()?.rol === "ADMIN") {
+        void habilitarReprogramacion(card, dni, contrato.idSm);
+      }
+    }
     if (!contratos.length) container.textContent = "Sin contrataciones registradas.";
 
     const plan = vigentes.find(c => c.nombreMembresia === socio.nombreMembresia)
@@ -310,6 +315,79 @@ function renderMembresiaCard(container, contrato) {
     card.append(linea);
   }
   container.append(card);
+  return card;
+}
+
+async function habilitarReprogramacion(card, dni, idSm) {
+  const ruta = `${API_URL}/${encodeURIComponent(dni)}/membresias/${idSm}/reprogramacion`;
+  const panel = document.createElement("p");
+  panel.className = "whitespace-pre-line rounded-lg border border-amber-500/30 p-3 text-sm text-amber-300";
+  panel.setAttribute("role", "status");
+  const abrir = document.createElement("button");
+  abrir.type = "button";
+  abrir.className = "btn-secondary";
+  abrir.dataset.accion = "reprogramar";
+  abrir.textContent = "Reprogramar";
+  const confirmar = abrir.cloneNode();
+  confirmar.dataset.accion = "confirmar-reprogramacion";
+  confirmar.textContent = "Confirmar reprogramación";
+  const cancelar = abrir.cloneNode();
+  cancelar.dataset.accion = "cancelar-reprogramacion";
+  cancelar.textContent = "Cancelar";
+  const vigente = () => _currentDni === dni && card.isConnected;
+  const mensaje = async (res) => (await res.json().catch(() => null))?.message
+    ?? "No se pudo reprogramar la membresía.";
+
+  try {
+    const res = await authFetch(`${ruta}/vista-previa`);
+    if (!vigente()) return;
+    if (!res.ok) {
+      panel.textContent = await mensaje(res);
+      card.append(panel);
+      return;
+    }
+    const vista = await res.json();
+    card.append(abrir);
+    abrir.onclick = () => {
+      abrir.remove();
+      panel.textContent = [
+        `Adelantar membresía ya abonada · Cobro adicional: $${vista.cobroAdicional}`,
+        ...vista.contratos.map(c => {
+          const cupo = c.cupo.ilimitado ? "ilimitado" : `${c.cupo.semanal} por semana`;
+          const origen = c.cupo.deCatalogo ? "plan asociado" : "contratado";
+          return `Contrato #${c.idSm} (${textoDias(c.duracionDias)}): `
+            + `${formatDate(c.inicioAnterior)} a ${formatDate(c.finAnterior)} → `
+            + `${formatDate(c.inicioNuevo)} a ${formatDate(c.finNuevo)}. Cupo: ${cupo} (${origen})`;
+        }),
+      ].join("\n");
+      card.append(panel, confirmar, cancelar);
+    };
+    cancelar.onclick = () => {
+      panel.remove();
+      confirmar.remove();
+      cancelar.remove();
+      card.append(abrir);
+    };
+    confirmar.onclick = async () => {
+      confirmar.disabled = cancelar.disabled = true;
+      try {
+        const res = await authFetch(ruta, { method: "POST", body: JSON.stringify({ token: vista.token }) });
+        if (!vigente()) return;
+        if (res.ok) Alerta.success("Membresía reprogramada sin cobro adicional.");
+        else Alerta.error(await mensaje(res));
+      } catch {
+        if (vigente()) Alerta.error("No se pudo verificar el resultado de la reprogramación.");
+      } finally {
+        if (vigente()) {
+          confirmar.remove();
+          cancelar.remove();
+          await actualizarCoberturaYPagos(dni);
+        }
+      }
+    };
+  } catch {
+    if (vigente()) Alerta.error("No se pudo consultar la reprogramación de la membresía.");
+  }
 }
 
 async function cargarRutinaActiva(dni) {

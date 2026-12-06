@@ -190,6 +190,17 @@ La documentación completa está disponible en `/swagger-ui.html` al ejecutar la
 | `GET` | `/socios/{dni}/membresia-vigente` | Consultar membresía activa |
 | `GET` | `/socios/inactivos` | Socios sin actividad reciente |
 
+#### Reprogramar una membresía ya abonada
+
+En la ficha de un socio sin cobertura vigente, un administrador puede adelantar a hoy la primera membresía futura elegible. **Reprogramar** muestra las fechas y el cupo de cada período afectado antes de confirmar. Se conservan el contrato, su duración efectiva y el pago original; el cobro adicional es cero.
+
+| Método | Endpoint | Descripción |
+|--------|----------|-------------|
+| `GET` | `/socios/{dni}/membresias/{idSm}/reprogramacion/vista-previa` | Consultar el impacto y obtener el token de confirmación |
+| `POST` | `/socios/{dni}/membresias/{idSm}/reprogramacion` | Confirmar con `{"token":"…"}`; si cambió el impacto o el cupo utilizado, volver a consultar la vista previa |
+
+**Cupo de asistencias.** Los contratos con snapshot usan exclusivamente el cupo y la duración contratados. Los contratos históricos sin snapshot usan el cupo semanal del plan asociado y las fechas efectivas del contrato, contando ambos extremos. Por compatibilidad aprobada, **un cambio en el cupo del catálogo afecta a esos contratos históricos; los contratos con snapshot mantienen su cupo congelado**. El cálculo existente redondea hacia arriba `cupo semanal × días / 7`. En un plan existente, cupo nulo o cero significa ilimitado; un plan faltante o un cupo negativo dejan el cupo sin determinar e impiden la reprogramación. El snapshot histórico permanece vacío.
+
 ### Finanzas
 
 | Método | Endpoint | Descripción |
