@@ -1,6 +1,6 @@
 # Roadmap integrado de estabilización Nexo
 
-> **Estado vigente:** CON-H7, N1.1 y el dominio integrado N1.2–N1.4 están **APPROVED exclusivamente en el entorno experimental**. N2 y sus cuatro hallazgos de revisión H1–H4 también están **APPROVED en ese alcance**, según la revisión independiente aceptada por el usuario. D1–D6 quedan implementadas y verificadas en ese alcance. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
+> **Estado vigente:** CON-H7, N1.1 y el dominio integrado N1.2–N1.4 están **APPROVED exclusivamente en el entorno experimental**. N2 y sus cuatro hallazgos de revisión H1–H4 también están **APPROVED en ese alcance**, según la revisión independiente aceptada por el usuario. N3.1 y sus hallazgos H1–H6 recibieron **APPROVED definitivo** para el diagnóstico en su alcance documentado. D1–D6 quedan implementadas y verificadas en el entorno experimental. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
 
 ## Estado y límites
 
@@ -37,7 +37,22 @@ La especificación vigente y sus límites están en `docs/specs/n1-identidad-y-m
 
 **Correcciones de revisión N2 (H1–H4).** `target/n2-review-probe.log` conserva el RED: edición aplicada a otro socio con el mismo DNI y versión, truncamiento de `1.5` en un pago mixto, envío manual antes del 409 y pérdida de éxitos ante una fecha rezagada. El formulario de socio envía versión e identidad V11, que se comparan bajo bloqueo. El campo `cantidad` rechaza fracciones en la vista previa y el alta, y admite decimales de valor entero exacto. `target/n2-cierre.log`: **21 pruebas pasaron**, sin fallos, errores ni omisiones, incluidas las regresiones de PostgreSQL, Chromium y concurrencia con correo simulado. V1–V13 quedan intactas.
 
-**Pendientes reservados para N3 — no iniciados:**
+### N3.1 · Diagnóstico histórico aprobado
+
+El [diagnóstico de solo lectura](diagnostico-historico-n3.1.md) incorpora las
+correcciones H1–H6 de la revisión independiente: permisos efectivos en el
+alcance, orden de Flyway, precondiciones para las proyecciones V6/V7, errores
+saneados, actores históricos y verificación del destino efectivo. La corrida
+`target/n3-correcciones-final.log` pasó cuatro pruebas en PostgreSQL 16.15 protegido,
+incluidos V1–V13 y los borrados sintéticos de dos filas en V6 y una en V7.
+La revisión independiente otorgó **APPROVED definitivo** a N3.1 y cerró H1–H6.
+Además, seis pruebas focalizadas de publicación CSV pasaron, incluidos escritura
+parcial, error de cierre y creación concurrente del destino. La publicación
+atómica sin reemplazo requiere soporte de enlaces duros; si no está disponible,
+aborta. No se consultó producción ni se autorizó desplegar; V1–V13 y las
+aprobaciones experimentales anteriores se conservan.
+
+**Pendientes reservados para N3:**
 
 - Conciliar pagos históricos con cantidades inválidas o múltiples unidades de membresía, sin modificarlos automáticamente.
 - Resolver productos históricos con `version = NULL` y cantidades históricas inválidas que impidan reponer stock.
