@@ -132,8 +132,11 @@ pero no se confirman pendientes de Flyway. Los perfiles son estrictos: un índic
 adicional sobre una tabla inventariada o una definición equivalente emitida
 de otra forma por PostgreSQL puede llevar a `incompatible`.
 
-Se admite intentar PostgreSQL 15 y 16 en `public` con
-`public.flyway_schema_history`; la validación experimental se hizo en 16.15.
+El diagnóstico admite servidores PostgreSQL 14.24, 15 y 16 en `public` con
+`public.flyway_schema_history`. El cliente `psql` debe ser 15 o 16 incluso
+con un servidor 14.24: `psql` 14 no reconoce `\getenv`. En PostgreSQL 14,
+una instalación nueva concede por defecto `CREATE` sobre `public` a `PUBLIC`;
+si esa concesión existe, el diagnóstico bloquea los controles de datos.
 No se autorizan otros esquemas, tablas particionadas/heredadas o RLS en el
 perfil medido. El catálogo no certifica todos los permisos, comportamiento de
 triggers ajenos al control V6/V7, valores actuales de secuencias, capacidad,
@@ -145,6 +148,12 @@ ensayo completo de migración y recuperación sobre copia autorizada.
 ```powershell
 .\mvnw.cmd '-Duser.timezone=UTC' '-Dtest=DiagnosticoHistoricoPostgresTest' test
 ```
+
+Para reproducir con servidor 14.24, agregar `'-Dnexo.test.postgres=14.24'`
+y tener disponible también la imagen fijada de PostgreSQL 16.15 para extraer
+el cliente `psql`. El cliente se ejecuta dentro del contenedor descartable 14.24.
+Ejecutar las pruebas desde una sesión sin variables de conexión externas; el
+sandbox crea su propia base y sus credenciales.
 
 Usa los contenedores descartables del `PostgresSandbox` existente y ejecuta
 el punto de entrada real de `psql` como rol lector. Solo la prueba instala
@@ -160,7 +169,9 @@ V6/V7 y las huellas de datos y secuencias. Las regresiones cubren `UPDATE` por
 columna, membresías indirectas y propiedad; orden invertido y baseline fuera
 de lugar; `BEFORE DELETE` que impide un borrado; versión bajo colación ICU,
 errores de SQL y conexión saneados, CSV incompleto, actores históricos y destino
-discrepante. La corrida usó PostgreSQL 16.15; no se amplió la compatibilidad.
+discrepante. Esa corrida usó PostgreSQL 16.15. Las cuatro pruebas también
+pasaron con servidor 14.24 y cliente 16.15 (`target/pg14-n31.log`); las firmas
+de catálogo V1–V13 coincidieron con la referencia existente.
 
 Las seis pruebas focalizadas de publicación pasaron sin fallos:
 `python -B -m unittest discover -s scripts/diagnostico-n3 -p test_publicacion.py -v`.

@@ -163,7 +163,7 @@ class PostgresSandboxTest {
                     assertTrue(rows.next());
                     assertEquals(1, rows.getInt(1));
                     String version = sandbox.verifyDatabaseIdentity(connection);
-                    assertTrue(version.startsWith("16."), version);
+                     assertEquals(System.getProperty("nexo.test.postgres", "16.15"), version.split(" ", 2)[0]);
                     sandbox.verifyMarker(connection);
                     System.out.println("NEXO_POSTGRES_VERSION=" + version);
                 }

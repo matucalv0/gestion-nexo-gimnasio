@@ -22,10 +22,22 @@ import org.testcontainers.utility.DockerImageName;
  * No PostgreSQL JDBC readiness probe is used before the provenance check.
  */
 final class PostgresSandbox implements AutoCloseable {
-    static final String IMAGE_ID = "sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d";
+    static final String PG16_IMAGE_ID = "sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d";
+
+    private record PostgresImage(String tag, String id, int versionNumber) {}
+
+    private static PostgresImage selectedImage() {
+        return switch (System.getProperty("nexo.test.postgres", "16.15")) {
+            case "16.15" -> new PostgresImage("postgres:16", PG16_IMAGE_ID, 160015);
+            case "14.24" -> new PostgresImage("postgres:14.24",
+                    "sha256:834a046089d76edd1d2e81c4741f3ad5d1853646ededc86c2708936aad31c1ed", 140024);
+            default -> throw new IllegalArgumentException("Unsupported sandbox PostgreSQL version");
+        };
+    }
     private static final ThreadLocal<PostgresSandbox> ACTIVE = new ThreadLocal<>();
     static final AtomicInteger JDBC_OPENINGS = new AtomicInteger();
     private final GenericContainer<?> container;
+    private final PostgresImage image;
     private final String containerId;
     private final String url;
     private final String expectedNonce;
@@ -44,16 +56,17 @@ final class PostgresSandbox implements AutoCloseable {
     }
 
     private static PostgresSandbox create() {
+        var image = selectedImage();
         verifyLocalDocker();
-        var image = DockerClientFactory.instance().client().inspectImageCmd("postgres:16").exec();
-        if (!IMAGE_ID.equals(image.getId())) {
+        var inspectedImage = DockerClientFactory.instance().client().inspectImageCmd(image.tag()).exec();
+        if (!image.id().equals(inspectedImage.getId())) {
             throw new IllegalStateException("Unexpected PostgreSQL image");
         }
         String nonce = UUID.randomUUID().toString();
         String database = "nexo_" + UUID.randomUUID().toString().replace("-", "");
         String user = "u_" + UUID.randomUUID().toString().replace("-", "");
         String password = UUID.randomUUID().toString() + UUID.randomUUID();
-        var container = new GenericContainer<>(DockerImageName.parse("postgres:16"))
+        var container = new GenericContainer<>(DockerImageName.parse(image.tag()))
                 .withEnv("POSTGRES_DB", database)
                 .withEnv("POSTGRES_USER", user)
                 .withEnv("POSTGRES_PASSWORD", password)
@@ -63,15 +76,17 @@ final class PostgresSandbox implements AutoCloseable {
                 .withReuse(false);
         try {
             container.start();
-            return new PostgresSandbox(container, nonce, database, user, password);
+            return new PostgresSandbox(container, image, nonce, database, user, password);
         } catch (RuntimeException e) {
             container.stop();
             throw e;
         }
     }
 
-    private PostgresSandbox(GenericContainer<?> container, String nonce, String database, String user, String password) {
+    private PostgresSandbox(GenericContainer<?> container, PostgresImage image,
+            String nonce, String database, String user, String password) {
         this.container = container;
+        this.image = image;
         this.containerId = container.getContainerId();
         this.url = "jdbc:postgresql://127.0.0.1:" + container.getMappedPort(5432) + "/" + database
                 + "?connectTimeout=5&socketTimeout=10&options=-c%20statement_timeout%3D5000%20-c%20lock_timeout%3D3000";
@@ -137,7 +152,7 @@ final class PostgresSandbox implements AutoCloseable {
         String expectedPort = Integer.toString(container.getMappedPort(5432));
         String actualPort = ports == null ? null : java.util.Arrays.stream(ports)
                 .map(p -> p.getHostPortSpec()).filter(expectedPort::equals).findFirst().orElse(null);
-        var expected = new SandboxIdentity.State(containerId, IMAGE_ID, expectedNonce, expectedPort, true);
+        var expected = new SandboxIdentity.State(containerId, image.id(), expectedNonce, expectedPort, true);
         var actual = new SandboxIdentity.State(inspected.getId(), inspected.getImageId(),
                 inspected.getConfig().getLabels().get("nexo.experimental.run"),
                 actualPort, Boolean.TRUE.equals(inspected.getState().getRunning()));
@@ -210,10 +225,16 @@ final class PostgresSandbox implements AutoCloseable {
 
     String verifyDatabaseIdentity(Connection c) throws SQLException {
         try (Statement s = c.createStatement();
-                var rows = s.executeQuery("SELECT current_database(), current_user, current_setting('server_version')")) {
+                var rows = s.executeQuery("""
+                        SELECT current_database(), current_user, current_setting('server_version'),
+                               current_setting('server_version_num')::integer
+                        """)) {
             if (!rows.next() || !expectedDatabase.equals(rows.getString(1))
                     || !expectedUser.equals(rows.getString(2))) {
                 throw new SQLException("Experimental database identity mismatch");
+            }
+            if (rows.getInt(4) != image.versionNumber()) {
+                throw new SQLException("Experimental PostgreSQL version mismatch");
             }
             return rows.getString(3);
         }
@@ -230,6 +251,7 @@ final class PostgresSandbox implements AutoCloseable {
     String database() { return expectedDatabase; }
     String user() { return expectedUser; }
     String id() { return containerId; }
+    int versionNumber() { return image.versionNumber(); }
     int connectionAttempts() { return connectionAttempts.get(); }
     boolean isCloseQueued(Thread thread) { return lifecycle.hasQueuedThread(thread); }
 

@@ -16,7 +16,8 @@ SET LOCAL row_security = off;
     SELECT 'control', 'transaccion', CASE WHEN current_setting('transaction_read_only') = 'on'
          AND current_setting('transaction_isolation') = 'repeatable read' THEN 'repeatable_read_read_only'
          ELSE 'incompatible' END, NULL::bigint;
-    SELECT current_setting('server_version_num')::integer BETWEEN 150000 AND 169999 AS n3_servidor
+    SELECT version_num = 140024 OR version_num BETWEEN 150000 AND 169999 AS n3_servidor
+    FROM (SELECT current_setting('server_version_num')::integer AS version_num) AS servidor
     \gset
 
     \if :n3_servidor

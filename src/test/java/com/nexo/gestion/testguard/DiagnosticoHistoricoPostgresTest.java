@@ -33,6 +33,7 @@ class DiagnosticoHistoricoPostgresTest {
                 if (version < 13) assertFila(salida, "flyway,V" + (version + 1) + ",pendiente,0");
                 assertFila(salida, "control,fin_rollback,completo,");
                 assertFila(salida, "control,transaccion,repeatable_read_read_only,");
+                assertFila(salida, "control,postgresql,version_num," + sandbox.versionNumber());
                 assertFila(salida, "destino,n3_lab,verificado,public");
                 assertFalse(salida.contains("synthetic"), salida);
                 assertFalse(salida.contains("@example.invalid"), salida);
@@ -106,13 +107,20 @@ class DiagnosticoHistoricoPostgresTest {
             assertOmitido(rolEscritor);
             assertFila(rolEscritor, "catalogo,permisos_automatizados,escritura_o_admin_detectado_o_sin_usage,");
             sql(ds, "REVOKE UPDATE (stock) ON producto FROM " + LECTOR);
+            sql(ds, "GRANT CREATE ON SCHEMA public TO PUBLIC");
+            assertOmitido(diagnosticar(sandbox, ds));
+            sql(ds, "REVOKE CREATE ON SCHEMA public FROM PUBLIC");
             sql(ds, """
-                    CREATE ROLE n3_grupo;
+                    ALTER ROLE n3_lector NOINHERIT;
+                    CREATE ROLE n3_grupo NOINHERIT;
                     CREATE ROLE n3_escritor;
                     GRANT UPDATE (stock) ON producto TO n3_escritor;
-                    GRANT n3_escritor TO n3_grupo WITH INHERIT FALSE;
-                    GRANT n3_grupo TO n3_lector WITH INHERIT FALSE;
+                    GRANT n3_escritor TO n3_grupo;
+                    GRANT n3_grupo TO n3_lector;
                     """);
+            assertEquals(0, entero(ds, """
+                    SELECT has_column_privilege('n3_lector', 'producto', 'stock', 'UPDATE')::integer
+                    """));
             assertOmitido(diagnosticar(sandbox, ds));
             sql(ds, "REVOKE n3_grupo FROM " + LECTOR);
             sql(ds, "ALTER TABLE producto OWNER TO " + LECTOR);
@@ -200,9 +208,37 @@ class DiagnosticoHistoricoPostgresTest {
         sandbox.initializeMarker();
         var ds = sandbox.dataSource();
         sql(ds, "CREATE ROLE " + LECTOR + " LOGIN PASSWORD 'synthetic_n3_password'");
+        // PG14 concede CREATE en public a PUBLIC por defecto. El lector no debe poder escribir.
+        sql(ds, "REVOKE CREATE ON SCHEMA public FROM PUBLIC");
         docker("cp", Path.of("scripts/diagnostico-n3").toAbsolutePath().toString(),
                 sandbox.id() + ":" + DIRECTORIO);
+        if (sandbox.versionNumber() == 140024) {
+            instalarClientePsql16(sandbox);
+        }
         return ds;
+    }
+
+    private void instalarClientePsql16(PostgresSandbox sandbox) throws Exception {
+        // \getenv requiere psql 15+. Las dos imágenes fijadas comparten Debian y libpq.
+        var cliente = Files.createTempFile(Path.of("target"), "n3-psql16-", ".bin");
+        try {
+            var proceso = new ProcessBuilder("docker", "--host", "npipe:////./pipe/docker_engine",
+                    "run", "--rm", "--pull=never", "--network", "none", "--entrypoint", "cat",
+                    PostgresSandbox.PG16_IMAGE_ID, "/usr/lib/postgresql/16/bin/psql")
+                    .redirectOutput(cliente.toFile()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            try {
+                assertTrue(proceso.waitFor(90, TimeUnit.SECONDS), "Tiempo agotado al extraer psql");
+                assertEquals(0, proceso.exitValue());
+            } finally {
+                if (proceso.isAlive()) proceso.destroyForcibly();
+            }
+            var destino = "/usr/local/bin/psql";
+            docker("cp", cliente.toAbsolutePath().toString(), sandbox.id() + ":" + destino);
+            docker("exec", sandbox.id(), "chmod", "0755", destino);
+            assertTrue(docker("exec", sandbox.id(), "psql", "--version").contains("16.15"));
+        } finally {
+            Files.deleteIfExists(cliente);
+        }
     }
 
     @Test
@@ -262,7 +298,7 @@ class DiagnosticoHistoricoPostgresTest {
                            '-e', 'NEXO_N3_DB', '-e', 'NEXO_N3_ROL', '-e', 'NEXO_N3_IP',
                            '-e', 'NEXO_N3_PUERTO', '-e', 'NEXO_N3_ESQUEMA', '-e', 'NEXO_N3_ALIAS',
                            contenedor, 'sh', '-c',
-                           'entrada=$1; shift; test "$1" = --file || exit 1; '
+                            'entrada=$1; shift; test "$1" = --file || exit 1; '
                            'shift 2; exec psql --file "$entrada" "$@"', 'sh', script]
                 sys.exit(ejecutar(alias, destino, prefijo))
                 """;
