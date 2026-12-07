@@ -39,7 +39,8 @@ class PagoDuracionTest {
         when(contratos.save(any())).thenAnswer(i -> i.getArgument(0));
         when(socios.bloquearIdentidadCobertura(anyString())).thenReturn(Optional.of(1L));
         var servicio = new PagoService(planes, pagos, mock(DetallePagoRepository.class), socios,
-                empleados, medios, mock(ProductoRepository.class), contratos, new ContratacionService(contratos),
+                empleados, medios, mock(ProductoRepository.class), contratos,
+                new ContratacionService(contratos, mock(CoberturaRetroactivaService.class)),
                 mock(ReconstruccionCoberturaService.class), mock(AtribucionAsistenciaService.class),
                 mock(DescuentoRepository.class));
         var solicitud = new PagoCreateDTO(EstadoPago.PAGADO, socio.getDni(), 1, "90000002",

@@ -55,6 +55,33 @@ final class FinancialCommandIdentity {
         });
     }
 
+    static String pagoTardio(PagoCreateDTO dto, boolean incluirConfirmacion) {
+        return hash("v3", out -> {
+            field(out, payment(dto));
+            field(out, dto.getModalidadInicio());
+            field(out, dto.getFechaCobro());
+            field(out, dto.getMotivoRegistroTardio());
+            field(out, dto.getReferenciaCobro());
+            for (var detalle : dto.getDetalles()) {
+                field(out, importeCanonico(detalle.getPrecioUnitario()));
+            }
+            if (incluirConfirmacion) field(out, dto.getConfirmacionImpacto());
+        });
+    }
+
+    static String importeCanonico(BigDecimal precio) {
+        return precio == null ? null : precio.stripTrailingZeros().toString();
+    }
+
+    static String administrador() {
+        var actor = actor();
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "La operación requiere un administrador");
+        }
+        return actor;
+    }
+
     static String impacto(Object... campos) {
         return hash(out -> {
             for (Object campo : campos) field(out, campo);

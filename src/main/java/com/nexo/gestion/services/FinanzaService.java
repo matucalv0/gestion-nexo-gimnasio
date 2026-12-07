@@ -29,7 +29,7 @@ public class FinanzaService {
     }
 
     public PageResponseDTO<MovimientoFinancieroDTO> buscarMovimientosPaginados(int page, int size, LocalDate desde, LocalDate hasta) {
-        if (hasta == null) hasta = LocalDate.now();
+        if (hasta == null) hasta = com.nexo.gestion.domain.CoberturaTemporal.hoy();
         if (desde == null) desde = LocalDate.of(1970, 1, 1);
 
         int offset = page * size;
@@ -297,7 +297,7 @@ public class FinanzaService {
         // Ganancia mes anterior
         List<BalancePorMesDTO> historico = obtenerBalanceMeses();
         
-        LocalDate fechaActual = LocalDate.now();
+        LocalDate fechaActual = com.nexo.gestion.domain.CoberturaTemporal.hoy();
         int mesActual = fechaActual.getMonthValue();
         int anioActual = fechaActual.getYear();
         

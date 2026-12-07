@@ -16,9 +16,11 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -117,7 +119,8 @@ public class PagoService {
                 pago.getMonto(),
                 detalleDTO,
                 dniSocio,
-                nombreSocio);
+                nombreSocio,
+                pago.getRegistradoEn());
     }
 
     private DetallePagoCreateDTO detalleMembresia(PagoCreateDTO dto) {
@@ -135,37 +138,145 @@ public class PagoService {
     }
 
     private ContratacionService.Propuesta preparar(PagoCreateDTO dto, DetallePagoCreateDTO detalle,
-                                                   long identidad, LocalDate hoy) {
+                                                   long identidad, LocalDate hoy, String actorTardio, boolean confirmar) {
         if (dto.getEstado() != EstadoPago.PAGADO) {
             throw new IllegalStateException("No se puede registrar un pago pendiente para una membresía.");
         }
-        var plan = membresiaRepository.findById(detalle.getIdMembresia())
+        var lectura = actorTardio != null && confirmar
+                ? membresiaRepository.bloquearPlanParaCobro(detalle.getIdMembresia())
+                : membresiaRepository.findById(detalle.getIdMembresia());
+        var plan = lectura
                 .orElseThrow(() -> new ObjetoNoEncontradoException("membresía"));
-        return contrataciones.preparar(dto, identidad, plan, hoy);
+        if (actorTardio != null && !Boolean.TRUE.equals(plan.isActivo())) {
+            throw new IllegalStateException("El plan debe estar activo para registrar este cobro");
+        }
+        return contrataciones.preparar(dto, identidad, plan, hoy, actorTardio);
+    }
+
+    private String actorRegistroTardio(PagoCreateDTO dto) {
+        if (dto.getFechaCobro() == null && dto.getMotivoRegistroTardio() == null && dto.getReferenciaCobro() == null) {
+            return null;
+        }
+        var actor = FinancialCommandIdentity.administrador();
+        String motivo = dto.getMotivoRegistroTardio();
+        if (dto.getFechaCobro() == null || motivo == null || motivo.isBlank() || motivo.length() > 500
+                || dto.getReferenciaCobro() != null && dto.getReferenciaCobro().length() > 120) {
+            throw new IllegalStateException("Indicá fecha de cobro y motivo (hasta 500 caracteres); referencia opcional de hasta 120");
+        }
+        return actor;
+    }
+
+    private void validarFechaCobro(PagoCreateDTO dto, LocalDate hoy) {
+        if (!dto.getFechaCobro().isBefore(hoy)) {
+            throw new IllegalStateException("Para un registro tardío, la fecha del cobro debe ser anterior al día comercial actual");
+        }
     }
 
     public ImpactoCoberturaDTO previsualizarCobertura(PagoCreateDTO dto) {
+        var actorTardio = actorRegistroTardio(dto);
+        var hoy = CoberturaTemporal.hoy();
+        if (actorTardio != null) validarFechaCobro(dto, hoy);
         var detalle = detalleMembresia(dto);
-        if (detalle == null) throw new IllegalStateException("Se requiere un detalle de membresía");
+        if (detalle == null) {
+            if (actorTardio != null || !esVentaDeProductos(dto) || dto.getModalidadInicio() != null
+                    || dto.getFechaInicioMembresia() != null) {
+                throw new IllegalStateException("La cotización requiere una membresía o una venta de productos");
+            }
+            return cotizacionProductos(dto, cotizar(dto, null, id -> productoRepository.findById(id).orElse(null)));
+        }
         long identidad = socioRepository.identidadCobertura(dto.getDniSocio())
                 .orElseThrow(() -> new ObjetoNoEncontradoException("socio"));
-        return preparar(dto, detalle, identidad, CoberturaTemporal.hoy()).impacto();
+        var propuesta = preparar(dto, detalle, identidad, hoy, actorTardio, false);
+        var importe = cotizar(dto, propuesta.plan(), id -> productoRepository.findById(id).orElse(null));
+        return impactoConImporte(propuesta.impacto(), importe, actorTardio == null ? null : propuesta.plan().getPrecioSugerido());
+    }
+
+    private record ImportePago(BigDecimal total, Descuento descuento, List<BigDecimal> preciosUnitarios) {}
+
+    private ImportePago cotizar(PagoCreateDTO dto, Membresia plan, Function<Integer, Producto> buscarProducto) {
+        boolean tardio = dto.getFechaCobro() != null;
+        if (tardio && dto.getIdDescuento() != null) {
+            throw new IllegalStateException("Ingresá el importe neto acreditado, sin aplicar un descuento adicional");
+        }
+        BigDecimal bruto = BigDecimal.ZERO;
+        BigDecimal baseDescuento = BigDecimal.ZERO;
+        var precios = new ArrayList<BigDecimal>();
+        for (var detalle : dto.getDetalles()) {
+            if (detalle.getCantidad() == null || detalle.getCantidad() <= 0) throw new CantidadCeroDetalle();
+            BigDecimal precio;
+            if (detalle.getIdProducto() != null) {
+                var producto = buscarProducto.apply(detalle.getIdProducto());
+                if (producto == null) throw new ObjetoNoEncontradoException("producto " + detalle.getIdProducto());
+                precio = producto.getPrecioSugerido();
+                if (tardio && detalle.getPrecioUnitario() != null && precio.compareTo(detalle.getPrecioUnitario()) != 0) {
+                    throw new IllegalStateException("El precio de un producto del cobro mixto no coincide con su cotización");
+                }
+            } else if (detalle.getIdMembresia() != null && plan != null) {
+                precio = tardio ? validarImporteAcreditado(detalle.getPrecioUnitario()) : plan.getPrecioSugerido();
+                baseDescuento = baseDescuento.add(precio.multiply(BigDecimal.valueOf(detalle.getCantidad())));
+            } else {
+                throw new IllegalStateException("El detalle debe tener producto o membresía");
+            }
+            precios.add(precio);
+            bruto = bruto.add(precio.multiply(BigDecimal.valueOf(detalle.getCantidad())));
+        }
+        if (tardio) validarImporteAcreditado(bruto);
+        if (dto.getIdDescuento() == null) return new ImportePago(bruto, null, precios);
+        var descuento = descuentoRepository.findById(dto.getIdDescuento())
+                .orElseThrow(() -> new ObjetoNoEncontradoException("descuento"));
+        if (!descuento.getActivo()) throw new IllegalStateException("Descuento inactivo");
+        if (baseDescuento.signum() <= 0) return new ImportePago(bruto, null, precios);
+        var rebaja = baseDescuento.multiply(descuento.getPorcentaje())
+                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        return new ImportePago(bruto.subtract(rebaja), descuento, precios);
+    }
+
+    private BigDecimal validarImporteAcreditado(BigDecimal importe) {
+        if (importe == null || importe.signum() <= 0 || importe.stripTrailingZeros().scale() > 2
+                || importe.compareTo(new BigDecimal("99999999.99")) > 0) {
+            throw new IllegalStateException("Indicá un importe acreditado positivo y válido, con hasta dos decimales");
+        }
+        return importe;
+    }
+
+    private boolean esVentaDeProductos(PagoCreateDTO dto) {
+        return !dto.getDetalles().isEmpty() && dto.getDetalles().stream()
+                .allMatch(d -> d.getIdProducto() != null && d.getIdMembresia() == null);
+    }
+
+    private ImpactoCoberturaDTO cotizacionProductos(PagoCreateDTO dto, ImportePago importe) {
+        var base = new ImpactoCoberturaDTO(null, null, List.of(),
+                FinancialCommandIdentity.impacto("venta-productos", FinancialCommandIdentity.payment(dto), CoberturaTemporal.hoy()));
+        return impactoConImporte(base, importe, null);
+    }
+
+    private ImpactoCoberturaDTO impactoConImporte(ImpactoCoberturaDTO impacto, ImportePago importe, BigDecimal referencia) {
+        var token = FinancialCommandIdentity.impacto("cobertura-e-importe", impacto.token(),
+                FinancialCommandIdentity.importeCanonico(importe.total()),
+                importe.preciosUnitarios().stream().map(FinancialCommandIdentity::importeCanonico).toList());
+        return new ImpactoCoberturaDTO(impacto.inicio(), impacto.fin(), impacto.cambios(), token,
+                impacto.plan(), importe.total(), impacto.pendientesAtribuibles(), referencia,
+                impacto.inicio() == null ? importe.preciosUnitarios() : null);
     }
 
     @Transactional
     public PagoDTO crearPago(PagoCreateDTO dto) {
-
+        var actorTardio = actorRegistroTardio(dto);
+        if (actorTardio != null && (dto.getIdempotencyKey() == null || dto.getIdempotencyKey().isBlank())) {
+            throw new IllegalStateException("El registro tardío requiere una clave de idempotencia");
+        }
         String fingerprint = null;
         String actor = null;
         if (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank()) {
-            actor = FinancialCommandIdentity.actor();
+            actor = actorTardio != null ? actorTardio : FinancialCommandIdentity.actor();
             FinancialCommandIdentity.lock(entityManager, "pago", dto.getIdempotencyKey().trim());
             var pagoExistente = pagoRepository.findByIdempotencyKey(dto.getIdempotencyKey().trim());
             if (pagoExistente.isPresent()) {
                 var existente = pagoExistente.get();
                 boolean comandoExtendido = dto.getModalidadInicio() != null || dto.getConfirmacionImpacto() != null;
                 boolean versionDos = existente.getCommandFingerprint() != null && existente.getCommandFingerprint().startsWith("v2:");
-                fingerprint = comandoExtendido || versionDos
+                fingerprint = actorTardio != null ? FinancialCommandIdentity.pagoTardio(dto, true)
+                        : comandoExtendido || versionDos
                         ? FinancialCommandIdentity.paymentV2(dto) : FinancialCommandIdentity.payment(dto);
                 FinancialCommandIdentity.verify(fingerprint, existente.getCommandFingerprint(), actor, existente.getCommandActor());
                 return convertirAPagoDTO(pagoExistente.get());
@@ -177,6 +288,10 @@ public class PagoService {
         }
 
         var detalleContrato = detalleMembresia(dto);
+        boolean ventaProductos = detalleContrato == null && esVentaDeProductos(dto);
+        if (actorTardio != null && detalleContrato == null) {
+            throw new IllegalStateException("El registro tardío requiere una membresía");
+        }
         ContratacionService.Propuesta propuesta = null;
         LocalDate hoy;
         if (detalleContrato != null) {
@@ -185,16 +300,17 @@ public class PagoService {
             long identidad = socioRepository.bloquearIdentidadCobertura(dto.getDniSocio())
                     .orElseThrow(() -> new ObjetoNoEncontradoException("Se requiere socio para membresía"));
             hoy = CoberturaTemporal.hoy();
-            propuesta = preparar(dto, detalleContrato, identidad, hoy);
-            contrataciones.confirmar(propuesta, dto.getConfirmacionImpacto());
+            if (actorTardio != null) validarFechaCobro(dto, hoy);
+            propuesta = preparar(dto, detalleContrato, identidad, hoy, actorTardio, true);
         } else {
             hoy = CoberturaTemporal.hoy();
-            if (dto.getModalidadInicio() != null || dto.getConfirmacionImpacto() != null) {
+            if (dto.getModalidadInicio() != null || (dto.getConfirmacionImpacto() != null && !ventaProductos)) {
                 throw new IllegalStateException("La modalidad y la confirmación requieren una membresía");
             }
         }
         if (actor != null) {
-            fingerprint = propuesta == null ? FinancialCommandIdentity.payment(dto) : FinancialCommandIdentity.paymentV2(dto);
+            fingerprint = actorTardio != null ? FinancialCommandIdentity.pagoTardio(dto, true)
+                    : propuesta == null && !ventaProductos ? FinancialCommandIdentity.payment(dto) : FinancialCommandIdentity.paymentV2(dto);
         }
         Socio socio = dto.getDniSocio() != null ? socioRepository.findById(dto.getDniSocio())
                 .orElseThrow(() -> new ObjetoNoEncontradoException("socio")) : null;
@@ -205,8 +321,25 @@ public class PagoService {
         MedioPago medioPago = medioPagoRepository.findById(dto.getIdMedioPago())
                 .orElseThrow(() -> new ObjetoNoEncontradoException("medio de pago"));
 
+        var productos = bloquearProductos(dto.getDetalles().stream().map(DetallePagoCreateDTO::getIdProducto).toList());
+        var importe = cotizar(dto, propuesta == null ? null : propuesta.plan(), productos::get);
+        if (propuesta != null) {
+            contrataciones.confirmar(impactoConImporte(propuesta.impacto(), importe,
+                            actorTardio == null ? null : propuesta.plan().getPrecioSugerido()),
+                    dto.getConfirmacionImpacto(), actorTardio != null);
+        } else if (ventaProductos) {
+            contrataciones.confirmar(cotizacionProductos(dto, importe), dto.getConfirmacionImpacto(), true);
+        }
+
         Pago pago = new Pago(dto.getEstado(), socio, medioPago, empleado);
         if (propuesta != null) pago.setFecha(hoy);
+        if (actorTardio != null) {
+            var momento = Instant.now();
+            if (!CoberturaTemporal.fechaComercial(momento).equals(hoy)) {
+                throw new IllegalStateException("Cambió el día comercial. Volvé a consultar el impacto");
+            }
+            pago.registrarCobroTardio(dto.getFechaCobro(), momento, dto.getMotivoRegistroTardio(), dto.getReferenciaCobro());
+        }
         pago.setCommandFingerprint(fingerprint);
         pago.setCommandActor(actor);
         if (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank()) {
@@ -214,78 +347,40 @@ public class PagoService {
         }
         pago = pagoRepository.save(pago);
 
-        BigDecimal montoBrutoTotal = BigDecimal.ZERO;
-        BigDecimal montoBaseParaDescuento = BigDecimal.ZERO;
-
         int numeroLinea = 1;
-        var productos = bloquearProductos(dto.getDetalles().stream().map(DetallePagoCreateDTO::getIdProducto).toList());
 
         for (DetallePagoCreateDTO dDTO : dto.getDetalles()) {
-            if (dDTO.getCantidad() == null || dDTO.getCantidad() <= 0)
-                throw new CantidadCeroDetalle();
-
             DetallePago detalle = new DetallePago();
             detalle.setPago(pago);
             detalle.setCantidad(dDTO.getCantidad());
+            detalle.setPrecioUnitario(importe.preciosUnitarios().get(numeroLinea - 1));
             detalle.setIdDetallePago(new DetallePagoId(pago.getIdPago(), numeroLinea++));
-
-            BigDecimal precioRealUnitario;
 
             if (dDTO.getIdProducto() != null) {
                 Producto p = productos.get(dDTO.getIdProducto());
-
-                precioRealUnitario = p.getPrecioSugerido();
-
                 detalle.setProducto(p);
                 p.restarStock(dDTO.getCantidad());
-            }
-
-            else if (dDTO.getIdMembresia() != null) {
-                precioRealUnitario = propuesta.plan().getPrecioSugerido();
-
-                BigDecimal subtotalMembresia = precioRealUnitario.multiply(BigDecimal.valueOf(dDTO.getCantidad()));
-                montoBaseParaDescuento = montoBaseParaDescuento.add(subtotalMembresia);
-
-                detalle.setSocioMembresia(contrataciones.aplicar(propuesta, socio, pago.getIdPago()));
             } else {
-                throw new IllegalStateException("El detalle debe tener producto o membresía");
+                var contrato = contrataciones.aplicar(propuesta, socio, pago.getIdPago(),
+                        actorTardio != null ? detalle.getPrecioUnitario() : null);
+                detalle.setSocioMembresia(contrato);
+                if (propuesta.atribuciones() != null) propuesta.atribuciones().aplicar(contrato);
             }
-
-            detalle.setPrecioUnitario(precioRealUnitario);
-            montoBrutoTotal = montoBrutoTotal.add(precioRealUnitario.multiply(BigDecimal.valueOf(dDTO.getCantidad())));
-
             pago.agregarDetalle(detalle);
-        }
-
-        BigDecimal montoFinal = montoBrutoTotal;
-
-        if (dto.getIdDescuento() != null) {
-            Descuento descuento = descuentoRepository.findById(dto.getIdDescuento())
-                    .orElseThrow(() -> new ObjetoNoEncontradoException("descuento"));
-
-            if (!descuento.getActivo())
-                throw new IllegalStateException("Descuento inactivo");
-
-            if (montoBaseParaDescuento.compareTo(BigDecimal.ZERO) > 0) {
-
-                BigDecimal montoADescontar = montoBaseParaDescuento
-                        .multiply(descuento.getPorcentaje())
-                        .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-
-                montoFinal = montoFinal.subtract(montoADescontar);
-                pago.setDescuento(descuento);
-            }
         }
 
         if (pago.hayMasDeUnaMembresiaEnDetalle()) {
             throw new MasDeUnaMembresiaEnDetalleException();
         }
 
-        pago.setMonto(montoFinal);
+        pago.setMonto(importe.total());
+        pago.setDescuento(importe.descuento());
         pagoRepository.save(pago);
 
         if (propuesta != null) {
-            atribucion.reevaluar(socio.getDni(), contrataciones.rangosAfectados(propuesta));
+            if (propuesta.atribuciones() == null) {
+                atribucion.reevaluar(socio.getDni(), contrataciones.rangosAfectados(propuesta));
+            }
             boolean estaActivo = socioMembresiaRepository.estaActivoEnFecha(socio.getDni(), hoy);
             socio.setActivo(estaActivo);
             socioRepository.save(socio);
@@ -314,7 +409,7 @@ public class PagoService {
     public PageResponseDTO<PagoDTO> buscarPagosPaginados(int page, int size, LocalDate desde, LocalDate hasta) {
 
         if (hasta == null) {
-            hasta = LocalDate.now();
+            hasta = CoberturaTemporal.hoy();
         }
 
         if (desde == null) {
@@ -376,7 +471,7 @@ public class PagoService {
         }
         LocalDate hoy = CoberturaTemporal.hoy();
         var movimientos = cobertura == null ? List.<ReconstruccionCoberturaService.Movimiento>of()
-                : reconstruccion.preparar(cobertura, id, hoy);
+                : reconstruccion.preparar(cobertura, id, hoy, fueAltaEnHueco(pago, cobertura));
         var productos = bloquearProductos(pagoRepository.productosDelPago(id));
 
         pago.setEstado(destino);
@@ -401,6 +496,14 @@ public class PagoService {
             boolean sigueActivo = socioMembresiaRepository.estaActivoEnFecha(socio.getDni(), hoy);
             socio.setActivo(sigueActivo);
         }
+    }
+
+    private boolean fueAltaEnHueco(Pago pago, SocioMembresia cobertura) {
+        // El inicio contratado es inmutable. Un inicio anterior al día de su
+        // registro tardío solo pudo darse por el alta en hueco, incluso tras D10.
+        return pago.getRegistradoEn() != null && cobertura.getModalidadInicio() == ModalidadInicio.PERSONALIZADA
+                && cobertura.getInicioContratado() != null
+                && cobertura.getInicioContratado().isBefore(CoberturaTemporal.fechaComercial(pago.getRegistradoEn()));
     }
 
     private Map<Integer, Producto> bloquearProductos(List<Integer> ids) {
@@ -490,7 +593,7 @@ public class PagoService {
 
         List<PagoPorMesDTO> historico = recaudadoMeses();
 
-        LocalDate fechaActual = LocalDate.now();
+        LocalDate fechaActual = CoberturaTemporal.hoy();
         int mesActual = fechaActual.getMonthValue();
         int anioActual = fechaActual.getYear();
 

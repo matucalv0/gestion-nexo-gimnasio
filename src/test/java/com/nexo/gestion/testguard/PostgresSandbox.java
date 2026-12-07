@@ -9,6 +9,9 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import javax.sql.DataSource;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.jdbc.datasource.AbstractDataSource;
@@ -72,6 +75,8 @@ final class PostgresSandbox implements AutoCloseable {
                 .withEnv("POSTGRES_PASSWORD", password)
                 .withLabel("nexo.experimental.run", nonce)
                 .withExposedPorts(5432)
+                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withPortBindings(
+                        new PortBinding(Ports.Binding.bindIp("127.0.0.1"), ExposedPort.tcp(5432))))
                 .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*\\n", 2))
                 .withReuse(false);
         try {
@@ -150,8 +155,8 @@ final class PostgresSandbox implements AutoCloseable {
         var ports = inspected.getNetworkSettings().getPorts().getBindings()
                 .get(new com.github.dockerjava.api.model.ExposedPort(5432));
         String expectedPort = Integer.toString(container.getMappedPort(5432));
-        String actualPort = ports == null ? null : java.util.Arrays.stream(ports)
-                .map(p -> p.getHostPortSpec()).filter(expectedPort::equals).findFirst().orElse(null);
+        String actualPort = ports == null || ports.length != 1 || !"127.0.0.1".equals(ports[0].getHostIp())
+                ? null : ports[0].getHostPortSpec();
         var expected = new SandboxIdentity.State(containerId, image.id(), expectedNonce, expectedPort, true);
         var actual = new SandboxIdentity.State(inspected.getId(), inspected.getImageId(),
                 inspected.getConfig().getLabels().get("nexo.experimental.run"),

@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface PagoRepository extends JpaRepository<Pago, Integer> {
+    String HOY_COMERCIAL = "CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires' AS date)";
     @Query(value = "SELECT s.identidad_cobertura FROM pago p JOIN socio s ON s.dni=p.dni_socio WHERE p.id_pago=:id",
             nativeQuery = true)
     Optional<Long> identidadSocioDelPago(int id);
@@ -29,7 +30,7 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             SELECT EXISTS (
                 SELECT 1 FROM detalle_pago d JOIN pago p ON p.id_pago = d.id_pago
                 WHERE d.id_sm = :idContrato AND p.id_pago <> :idPago
-                  AND p.estado NOT IN ('ANULADO', 'ELIMINADO')
+                  AND p.estado IS DISTINCT FROM 'ANULADO' AND p.estado IS DISTINCT FROM 'ELIMINADO'
             )
             """, nativeQuery = true)
     boolean existeOtroPagoNoTerminal(int idContrato, int idPago);
@@ -56,7 +57,8 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             "ORDER BY p.fecha ASC")
     List<PagoPorFechaDTO> totalPagosPorFecha();
 
-    @Query(value = "SELECT p.fecha, SUM(p.monto) FROM pago p WHERE p.fecha >= CURRENT_DATE - INTERVAL '7' DAY AND p.estado = 'PAGADO' GROUP BY p.fecha ORDER BY p.fecha ASC", nativeQuery = true)
+    @Query(value = "SELECT p.fecha, SUM(p.monto) FROM pago p WHERE p.fecha >= " + HOY_COMERCIAL
+            + " - INTERVAL '7' DAY AND p.estado = 'PAGADO' GROUP BY p.fecha ORDER BY p.fecha ASC", nativeQuery = true)
     List<Object[]> totalPagosUltimaSemana();
 
     @Query(value = """
@@ -70,19 +72,16 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
         """, nativeQuery = true)
     List<Object[]> totalPagosPorMes();
 
-    @Query(value = """
-            SELECT SUM(P.MONTO) FROM PAGO P
-            WHERE P.FECHA = CURRENT_DATE
-            AND P.ESTADO = 'PAGADO'
-            """, nativeQuery = true)
+    @Query(value = "SELECT SUM(p.monto) FROM pago p WHERE p.fecha = " + HOY_COMERCIAL
+            + " AND p.estado = 'PAGADO'", nativeQuery = true)
 
     BigDecimal totalRecaudadoHoy();
 
     @Query(value = """
             SELECT SUM(p.monto)
             FROM pago p
-            WHERE p.fecha >= date_trunc('week', CURRENT_DATE)::date
-             AND p.fecha <  (date_trunc('week', CURRENT_DATE) + INTERVAL '1 week')::date
+            WHERE p.fecha >= date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+             AND p.fecha <  (date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 week')::date
              AND p.estado = 'PAGADO'
             """, nativeQuery = true)
 
@@ -91,8 +90,8 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
     @Query(value = """
             SELECT SUM(p.monto)
             FROM pago p
-            WHERE p.fecha >= date_trunc('month', CURRENT_DATE)::date
-              AND p.fecha <  (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month')::date
+            WHERE p.fecha >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+              AND p.fecha <  (date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 month')::date
               AND p.estado = 'PAGADO'
             """, nativeQuery = true)
 

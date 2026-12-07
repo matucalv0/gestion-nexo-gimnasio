@@ -1,12 +1,16 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.entity.SocioMembresia;
+import com.nexo.gestion.entity.Membresia;
 
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 record CondicionesAsistencia(int cupoSemanal, long diasBase, boolean deCatalogo) {
+    static Optional<CondicionesAsistencia> delPlanNuevo(Membresia plan) {
+        return resolver(plan.getAsistenciasPorSemana(), plan.getDuracionDias(), false);
+    }
     static Optional<CondicionesAsistencia> resolver(SocioMembresia contrato) {
         if (contrato.getDuracionContratada() != null) {
             return resolver(contrato.getCupoSemanalContratado(), contrato.getDuracionContratada(), false);

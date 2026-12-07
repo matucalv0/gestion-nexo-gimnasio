@@ -1,12 +1,17 @@
 import { checkAuth, getCurrentUser } from "../auth/auth.js";
 import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
-import { formatDate, formatDateTime } from "../utils/date-utils.js";
+import { confirmarAccion } from "../ui/confirmacion.js";
+import { fechaComercialISO, formatDate } from "../utils/date-utils.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
-import { ajustarFechaPersonalizada, mensajeReversion, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura, textoParaAlerta, textoReversion } from "../utils/pago-cobertura.js";
+import { createFinancialIntent, completeFinancialIntent, pendingFinancialIntents } from "../utils/financial-intent.js";
+import { ajustarFechaPersonalizada, crearVistaPreviaCobertura, formatImporte, mensajeReversion, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura, textoParaAlerta, textoReversion } from "../utils/pago-cobertura.js";
 
 checkAuth();
 const API_URL = "/socios";
+const formatoRegistroCobro = new Intl.DateTimeFormat("es-AR", {
+  dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Buenos_Aires",
+});
 
 // Estado global
 let membresiaActual = null;
@@ -15,6 +20,7 @@ let pagoAAnular = null;
 
 let cacheSocioFetch = null;
 let cacheDni = null;
+let cachePagos;
 
 function getSocioFetch(dni) {
   if (cacheDni !== dni) {
@@ -27,9 +33,13 @@ function getSocioFetch(dni) {
 
 function invalidarCaches() {
   cacheSocioFetch = null;
+  cachePagos = null;
 }
 
 let _currentDni = null;
+let vistaRenovacion;
+let datosRenovacion;
+let filtroMembresias;
 
 export async function init() {
   const params = getRouteParams();
@@ -41,8 +51,12 @@ export async function init() {
     return;
   }
   invalidarCaches();
+  datosRenovacion = null;
+  filtroMembresias = null;
+  vistaRenovacion = crearVistaPreviaCobertura(document.getElementById("impactoRenovacion"), authFetch);
   await recuperarPagosPendientes(`renovacion.${dni}`, authFetch, Alerta, document.getElementById("impactoRenovacion"));
   if (_currentDni !== dni) return;
+  mostrarCorreccionesPendientes(dni);
 
   // Botones
   document
@@ -56,14 +70,14 @@ export async function init() {
     ?.addEventListener("click", () => navigateTo("registrar-pago", { dni }));
   document
     .getElementById("btnRenovarMembresia")
-    ?.addEventListener("click", () => renovarMembresia(dni));
+    ?.addEventListener("click", abrirRenovacion);
+  document.getElementById("btnRevisarRenovacion").addEventListener("click", () => renovarMembresia(dni));
   document.getElementById("modalidadRenovacion")?.addEventListener("change", () => {
-    document.getElementById("impactoRenovacion").hidden = true;
     sincronizarFechaRenovacion();
+    actualizarImpactoRenovacion();
   });
-  document.getElementById("fechaRenovacion")?.addEventListener("change", () => {
-    document.getElementById("impactoRenovacion").hidden = true;
-  });
+  document.getElementById("fechaRenovacion")?.addEventListener("input", actualizarImpactoRenovacion);
+  document.getElementById("fechaRenovacion")?.addEventListener("change", actualizarImpactoRenovacion);
 
   // Modal de anulación
   document
@@ -88,6 +102,7 @@ export async function init() {
 
 export function destroy() {
   _currentDni = null;
+  vistaRenovacion?.invalidar();
 }
 
 async function cargarMembresiasDisponibles() {
@@ -99,64 +114,76 @@ async function cargarMembresiasDisponibles() {
   }
 }
 
-async function renovarMembresia(dni) {
-  if (!membresiaActual) {
-    Alerta.error("No se pudo obtener la membresía actual");
+async function abrirRenovacion() {
+  const opciones = document.getElementById("opcionesRenovacion");
+  if (!opciones.hidden) {
+    document.getElementById("modalidadRenovacion").focus();
     return;
   }
+  const boton = document.getElementById("btnRenovarMembresia");
+  const revisar = document.getElementById("btnRevisarRenovacion");
+  opciones.hidden = false;
+  document.getElementById("modalidadRenovacion").focus();
+  boton.disabled = revisar.disabled = true;
+  try {
+    const [empleados, medios] = await Promise.all(["/empleados", "/mediosdepago"].map(async ruta => {
+      const res = await authFetch(ruta);
+      if (!res.ok) throw new Error();
+      return res.json();
+    }));
+    if (!opciones.isConnected || opciones.hidden) return;
+    const empleado = empleados.find(e => e.activo);
+    const medio = medios[0];
+    if (!empleado || !medio) throw new Error();
+    datosRenovacion = { empleado, medio };
+    revisar.disabled = false;
+    actualizarImpactoRenovacion();
+  } catch {
+    if (!opciones.isConnected) return;
+    opciones.hidden = true;
+    Alerta.error("No se pudo preparar la renovación. Revisá el personal y los medios de pago disponibles.");
+  } finally {
+    boton.disabled = false;
+  }
+}
 
-  const btn = document.getElementById("btnRenovarMembresia");
-  if (btn.disabled) return;
-  const texto = btn.querySelector("#btnRenovarTexto");
-  const textoOriginal = texto.textContent;
+function comandoRenovacion() {
+  if (!datosRenovacion || !membresiaActual) return null;
   const modalidadInicio = document.getElementById("modalidadRenovacion").value;
   const fechaInicioMembresia = modalidadInicio === "PERSONALIZADA" ? document.getElementById("fechaRenovacion").value : null;
-  if (modalidadInicio === "PERSONALIZADA" && !fechaInicioMembresia) {
-    return Alerta.warning("Seleccioná una fecha de inicio personalizada.");
-  }
-  const membresia = membresiaActual;
+  if (modalidadInicio === "PERSONALIZADA" && !fechaInicioMembresia) return null;
+  return {
+    estado: "PAGADO",
+    dniSocio: _currentDni,
+    idMedioPago: datosRenovacion.medio.idMedioPago,
+    dniEmpleado: datosRenovacion.empleado.dni,
+    modalidadInicio,
+    fechaInicioMembresia,
+    detalles: [{
+      idMembresia: membresiaActual.idMembresia,
+      cantidad: 1,
+      precioUnitario: membresiaActual.precioSugerido,
+    }],
+  };
+}
+
+function actualizarImpactoRenovacion() {
+  vistaRenovacion.actualizar(comandoRenovacion());
+}
+
+async function renovarMembresia(dni) {
+  const btn = document.getElementById("btnRevisarRenovacion");
+  if (btn.disabled) return;
+  const pagoData = comandoRenovacion();
+  if (!pagoData) return Alerta.warning("Seleccioná una fecha de inicio.");
 
   try {
     btn.disabled = true;
-    texto.textContent = "Procesando...";
-
-    // Obtener primer empleado activo
-    const resEmpleados = await authFetch("/empleados");
-    const empleados = await resEmpleados.json();
-    const empleadoActivo = empleados.find((e) => e.activo);
-    if (!empleadoActivo) {
-      Alerta.error("No hay empleados activos para registrar el pago");
-      return;
-    }
-
-    // Obtener primer medio de pago
-    const resMedios = await authFetch("/mediosdepago");
-    const mediosPago = await resMedios.json();
-    if (mediosPago.length === 0) {
-      Alerta.error("No hay medios de pago configurados");
-      return;
-    }
-
-    // Crear el pago
-    const pagoData = {
-      estado: "PAGADO",
-      dniSocio: dni,
-      idMedioPago: mediosPago[0].idMedioPago,
-      dniEmpleado: empleadoActivo.dni,
-      modalidadInicio,
-      fechaInicioMembresia,
-      detalles: [
-        {
-          idMembresia: membresia.idMembresia,
-          cantidad: 1,
-          precioUnitario: membresia.precioSugerido,
-        },
-      ],
-    };
-
     const resultado = await registrarPagoConCobertura({
       slot: `renovacion.${dni}`, comando: pagoData, transport: authFetch, alertas: Alerta,
       panel: document.getElementById("impactoRenovacion"),
+      vistaPrevia: vistaRenovacion,
+      medio: datosRenovacion.medio.nombre,
     });
     if (!resultado) return;
     if (resultado.estado === "ANULADO" || resultado.estado === "ELIMINADO")
@@ -168,7 +195,6 @@ async function renovarMembresia(dni) {
     Alerta.error("No se pudo preparar la renovación.");
   } finally {
     btn.disabled = false;
-    if (texto.textContent === "Procesando...") texto.textContent = textoOriginal;
   }
 }
 
@@ -195,12 +221,6 @@ async function cargarKPIs(dni) {
 
     const activo = socio.tieneMembresiaVigente === true;
 
-    // Actualizar KPI Estado
-    const kpiEstadoCard = document.getElementById("kpiEstado");
-    const estadoEl = kpiEstadoCard.querySelector("p:last-child");
-    estadoEl.textContent = activo ? "Vigente" : "Sin cobertura";
-    estadoEl.className = `kpi-value ${activo ? "text-green-400" : "text-red-400"}`;
-
     // Actualizar Status Badge en Hero
     const statusBadge = document.getElementById("statusBadge");
     const statusText = document.getElementById("statusText");
@@ -211,21 +231,24 @@ async function cargarKPIs(dni) {
     }
     statusText.textContent = activo ? "COBERTURA VIGENTE" : "SIN COBERTURA ACTUAL";
 
-    document.getElementById("kpiMembresia").querySelector("p:last-child").textContent =
-      socio.nombreMembresia ?? "Sin plan vigente";
     document.getElementById("diasCoberturaContinua").textContent = textoDias(socio.diasCoberturaContinua);
     document.getElementById("finCoberturaContinua").textContent =
       socio.finCoberturaContinua ? `Hasta el ${formatDate(socio.finCoberturaContinua)}` : "";
     document.getElementById("expiryDate").textContent = formatDate(socio.fechaVencimientoMembresia);
     document.getElementById("expiryDays").textContent = textoDias(socio.diasRestantes);
-    document.getElementById("expiryInfo").classList.remove("hidden");
+    document.getElementById("expiryInfo").classList.toggle("hidden", !activo);
     const disponible = document.getElementById("cupoDisponible");
+    const unidad = document.getElementById("cupoUnidad");
+    const usado = document.getElementById("cupoUtilizado");
     disponible.textContent = activo ? "Consultando…" : "Sin cobertura actual";
+    unidad.textContent = usado.textContent = "";
     if (activo) {
       const cupo = await authFetch(`${API_URL}/${dni}/asistencias-disponibles`);
       if (cupo.ok) {
-        const { disponibles } = await cupo.json();
+        const { disponibles, utilizadas } = await cupo.json();
         disponible.textContent = disponibles === 2147483647 ? "Ilimitadas" : String(disponibles);
+        unidad.textContent = disponibles === 2147483647 ? "" : disponibles === 1 ? "asistencia disponible" : "asistencias disponibles";
+        if (utilizadas != null) usado.textContent = `${utilizadas} ${utilizadas === 1 ? "asistencia utilizada" : "asistencias utilizadas"} en el cupo vigente`;
       } else {
         disponible.textContent = "No se pudo consultar";
       }
@@ -247,147 +270,353 @@ async function cargarMembresiaVigente(dni) {
   const opciones = document.getElementById("opcionesRenovacion");
   btnRenovar.classList.add("hidden");
   opciones.hidden = true;
+  vistaRenovacion.actualizar(null);
+  datosRenovacion = null;
   membresiaActual = null;
   try {
-    const [resSocio, resContratos] = await Promise.all([getSocioFetch(dni), authFetch(`${API_URL}/${dni}/membresias`)]);
+    const [resSocio, resContratos, pagos] = await Promise.all([
+      getSocioFetch(dni), authFetch(`${API_URL}/${dni}/membresias`), getPagosSocio(dni),
+    ]);
     if (!resSocio.ok || !resContratos.ok) throw new Error("No se pudieron consultar los contratos");
     const [socio, contratos] = await Promise.all([resSocio.json(), resContratos.json()]);
     if (_currentDni !== dni) return;
     const proxima = socio.contratacionesFuturas?.[0];
     document.getElementById("proximaCobertura").textContent = proxima
-      ? `Próxima contratación: ${proxima.nombreMembresia ?? "Plan"} desde el ${formatDate(proxima.fechaInicio)}`
-      : "Sin próximas contrataciones.";
+      ? `Próxima: ${proxima.nombreMembresia ?? "Plan"} · desde el ${formatDate(proxima.fechaInicio)}`
+      : "";
 
     const vigentes = contratos.filter(c => c.estadoCobertura === "VIGENTE");
     const futuras = contratos.filter(c => c.estadoCobertura === "FUTURA");
     const historicas = contratos.filter(c => !vigentes.includes(c) && !futuras.includes(c)).reverse();
-    container.replaceChildren();
-    for (const contrato of [...vigentes, ...futuras, ...historicas]) {
-      const card = renderMembresiaCard(container, contrato);
-      if (!vigentes.length && contrato === futuras[0] && getCurrentUser()?.rol === "ADMIN") {
-        void habilitarReprogramacion(card, dni, contrato.idSm);
-      }
-    }
-    if (!contratos.length) container.textContent = "Sin contrataciones registradas.";
+    renderFiltrosMembresias(dni, { vigentes, futuras, historicas }, pagos ?? []);
 
     const plan = vigentes.find(c => c.nombreMembresia === socio.nombreMembresia)
       ?? vigentes[0] ?? proxima ?? historicas.find(c => c.estadoCobertura === "VENCIDA");
     membresiaActual = membresiasDisponibles.find(m => m.idMembresia === plan?.idMembresia && m.activo !== false) ?? null;
+    const yaTieneFuturas = !vigentes.length && futuras.length > 0;
+    const priorizarRenovacion = Boolean(membresiaActual) && !yaTieneFuturas;
+    const btnPago = document.getElementById("btnRegistrarPago");
+    btnRenovar.classList.toggle("btn-primary", priorizarRenovacion);
+    btnRenovar.classList.toggle("btn-secondary", !priorizarRenovacion);
+    btnPago.classList.toggle("btn-primary", !membresiaActual && !yaTieneFuturas);
+    btnPago.classList.toggle("btn-secondary", Boolean(membresiaActual) || yaTieneFuturas);
     if (membresiaActual) {
       btnRenovar.classList.remove("hidden");
-      opciones.hidden = false;
-      btnRenovar.querySelector("#btnRenovarTexto").textContent =
-        `Renovar ${membresiaActual.nombre} - $${membresiaActual.precioSugerido}`;
+      btnRenovar.querySelector("#btnRenovarTexto").textContent = "Renovación rápida";
+      document.getElementById("tituloRenovacion").textContent = `Renovar ${membresiaActual.nombre}`;
       document.getElementById("modalidadRenovacion").value = modalidadPredeterminada(socio);
       document.getElementById("fechaRenovacion").value = "";
       sincronizarFechaRenovacion();
     }
   } catch (err) {
     console.error("Error al consultar contratos:", err);
-    container.textContent = "No se pudieron cargar las contrataciones.";
+    container.textContent = "No se pudieron cargar las membresías.";
   }
 }
 
-function renderMembresiaCard(container, contrato) {
+function renderFiltrosMembresias(dni, grupos, pagos) {
+  const nombres = { vigentes: "Vigente", futuras: "Futuras", historicas: "Historial" };
+  const mensajes = { vigentes: "El socio no tiene cobertura vigente.", futuras: "No hay membresías programadas.", historicas: "Todavía no hay membresías en el historial." };
+  const filtros = [...document.querySelectorAll("#filtrosMembresias button")];
+  const mas = document.getElementById("btnMasMembresias");
+  const container = document.getElementById("membresiaContainer");
+  const cantidadPorPagina = 6;
+  let visibles = cantidadPorPagina;
+  filtroMembresias ??= !grupos.vigentes.length && grupos.futuras.length ? "futuras" : "vigentes";
+  const mostrar = () => {
+    for (const boton of filtros) {
+      const grupo = boton.dataset.filtro;
+      boton.textContent = `${nombres[grupo]} (${grupos[grupo].length})`;
+      boton.setAttribute("aria-pressed", grupo === filtroMembresias);
+    }
+    container.replaceChildren();
+    const lista = grupos[filtroMembresias];
+    if (!lista.length) {
+      const mensaje = document.createElement("p");
+      mensaje.className = "text-sm text-gray-400 py-3";
+      mensaje.textContent = mensajes[filtroMembresias];
+      container.append(mensaje);
+    }
+    const agregar = (desde) => {
+      for (const contrato of lista.slice(desde, visibles)) {
+        const card = renderMembresiaCard(container, contrato, pagos);
+        if (filtroMembresias !== "futuras") continue;
+        if (getCurrentUser()?.rol !== "ADMIN") {
+          explicarAdelanto(card, "Solo un administrador puede adelantar una membresía.");
+        } else if (grupos.vigentes.length) {
+          explicarAdelanto(card, "El adelanto está disponible cuando no hay cobertura vigente.");
+        } else if (contrato !== lista[0]) {
+          explicarAdelanto(card, "Solo se puede adelantar la primera membresía futura.");
+        } else {
+          void habilitarReprogramacion(card, dni, contrato.idSm, grupos.futuras);
+        }
+      }
+      mas.hidden = visibles >= lista.length;
+    };
+    agregar(0);
+    mas.onclick = () => {
+      const desde = visibles;
+      visibles += cantidadPorPagina;
+      agregar(desde);
+    };
+  };
+  for (const boton of filtros) {
+    boton.onclick = () => {
+      filtroMembresias = boton.dataset.filtro;
+      visibles = cantidadPorPagina;
+      mostrar();
+    };
+  }
+  mostrar();
+}
+
+function renderMembresiaCard(container, contrato, pagos) {
   const estados = { VIGENTE: "Vigente", FUTURA: "Programada", VENCIDA: "Vencida", DESACTIVADA: "Desactivada" };
   const congelado = contrato.duracionContratada != null;
   const card = document.createElement("article");
-  card.className = "bg-[#111] border border-[#222] rounded-xl p-4 text-sm space-y-1";
+  card.className = "ficha-periodo text-sm space-y-1";
   card.dataset.contrato = contrato.idSm;
+  card.dataset.estado = contrato.estadoCobertura;
+  const cabecera = document.createElement("header");
   const titulo = document.createElement("h3");
-  titulo.className = "font-bold text-gray-100";
-  titulo.textContent = `${contrato.nombreMembresia || "Plan"} · ${estados[contrato.estadoCobertura] || "Estado sin informar"}`;
-  card.append(titulo);
-  const campos = [
-    `Fechas efectivas: ${formatDate(contrato.fechaInicio)} a ${contrato.fechaHasta ? formatDate(contrato.fechaHasta) : "sin fin definido"}`,
-    contrato.precio != null ? `Precio del contrato: $${Number(contrato.precio).toLocaleString("es-AR")}` : "",
-  ];
-  if (congelado) {
-    campos.push(`Contratado: ${formatDate(contrato.inicioContratado)} a ${formatDate(contrato.finContratado)} (${textoDias(contrato.duracionContratada)})`);
-    campos.push(`Tipo: ${contrato.tipoContratado ?? "Sin informar"} · Cupo: ${contrato.cupoSemanalContratado ? `${contrato.cupoSemanalContratado} por semana (base del cupo total)` : "ilimitado"}`);
+  titulo.textContent = contrato.nombreMembresia || "Plan sin nombre";
+  const estado = document.createElement("span");
+  estado.className = "text-xs text-gray-400";
+  estado.textContent = estados[contrato.estadoCobertura] || "Estado sin informar";
+  cabecera.append(titulo, estado);
+  const periodo = document.createElement("p");
+  const inicio = Date.parse(contrato.fechaInicio);
+  const fin = Date.parse(contrato.fechaHasta);
+  const duracion = fin >= inicio ? Math.round((fin - inicio) / 86_400_000) + 1 : null;
+  periodo.textContent = `${formatDate(contrato.fechaInicio)} a ${contrato.fechaHasta ? formatDate(contrato.fechaHasta) : "sin vencimiento definido"}${duracion ? ` · ${textoDias(duracion)}` : ""}`;
+  const precio = document.createElement("p");
+  precio.className = "text-gray-400";
+  const vinculados = pagos.filter(pago => pago.estado === "PAGADO" && pago.detalles?.some(d => d.idSm === contrato.idSm));
+  const pago = vinculados.length === 1 ? vinculados[0] : null;
+  if (pago?.monto != null && pago.detalles.length === 1 && pago.detalles[0].cantidad === 1) {
+    precio.textContent = `Abonado: ${formatImporte(pago.monto)}`;
   } else {
-    campos.push("Fechas originales y condiciones del plan no registradas.");
+    const referencia = pago?.detalles.length > 1
+      ? ` · Pago mixto #${pago.idPago}${pago.monto != null ? ` (${formatImporte(pago.monto)} en total)` : ""}`
+      : "";
+    precio.textContent = contrato.precio != null ? `Precio al contratar: ${formatImporte(contrato.precio)}${referencia}`
+      : `Importe individual sin verificar${referencia}`;
   }
-  for (const texto of campos.filter(Boolean)) {
-    const linea = document.createElement("p");
-    linea.className = "text-gray-400";
-    linea.textContent = texto;
-    card.append(linea);
+  const detalles = document.createElement("details");
+  detalles.className = "text-xs text-gray-400";
+  const etiqueta = document.createElement("summary");
+  etiqueta.textContent = "Condiciones de la membresía";
+  const condiciones = document.createElement("p");
+  condiciones.textContent = congelado
+    ? `Período acordado: ${formatDate(contrato.inicioContratado)} a ${formatDate(contrato.finContratado)} (${textoDias(contrato.duracionContratada)}). ${contrato.tipoContratado ?? "Tipo sin informar"}. Cupo: ${contrato.cupoSemanalContratado ? `${contrato.cupoSemanalContratado} por semana como base del cupo total` : "ilimitado"}.`
+    : "Las condiciones originales no quedaron registradas. Para el cupo se considera el plan asociado y la duración efectiva.";
+  detalles.append(etiqueta, condiciones);
+  card.append(cabecera, periodo, precio, detalles);
+  if (pago && getCurrentUser()?.rol === "ADMIN" && contrato.activo
+      && contrato.fechaInicio && contrato.fechaHasta) {
+    agregarCorreccionCobertura(card, contrato);
   }
   container.append(card);
   return card;
 }
 
-async function habilitarReprogramacion(card, dni, idSm) {
+function agregarCorreccionCobertura(card, contrato) {
+  const dni = _currentDni;
+  const slot = slotCorreccion(dni);
+  const ruta = `${API_URL}/${encodeURIComponent(dni)}/membresias/${contrato.idSm}/correccion-cobertura`;
+  const panel = document.createElement("details");
+  panel.className = "ficha-correccion mt-2";
+  panel.innerHTML = `
+    <summary class="text-sm">Corregir fechas de cobertura</summary>
+    <form class="space-y-2 mt-2">
+      <p class="text-xs text-gray-400">Para corregir un inicio anterior a hoy. Conserva el pago y no modifica otros períodos.</p>
+      <label class="block">Inicio correcto <input name="inicio" type="date" class="form-input" required></label>
+      <label class="block">Motivo <textarea name="motivo" class="form-input" rows="2" maxlength="500" required></textarea></label>
+      <p role="status" class="impacto-cobertura" hidden></p>
+      <button type="submit" class="btn-secondary">Revisar corrección</button>
+    </form>`;
+  const formulario = panel.querySelector("form");
+  const inicio = formulario.elements.inicio;
+  const ayer = new Date(`${fechaComercialISO()}T12:00Z`);
+  ayer.setUTCDate(ayer.getUTCDate() - 1);
+  inicio.max = ayer.toISOString().slice(0, 10);
+  const estado = formulario.querySelector('[role="status"]');
+  const boton = formulario.querySelector("button");
+  const vigente = () => _currentDni === dni && card.isConnected;
+  const leer = () => ({ inicio: inicio.value, motivo: formulario.elements.motivo.value.trim() });
+  if (pendingFinancialIntents(slot).length) boton.textContent = "Revisar una corrección nueva";
+  formulario.addEventListener("input", () => { estado.hidden = true; });
+  formulario.addEventListener("submit", async evento => {
+    evento.preventDefault();
+    if (boton.disabled) return;
+    const datos = leer();
+    if (!datos.motivo) return;
+    boton.disabled = true;
+    estado.hidden = true;
+    const enviar = (url, cuerpo) => authFetch(url, { method: "POST", body: JSON.stringify(cuerpo) });
+    try {
+      const respuesta = await enviar(`${ruta}/vista-previa`, datos);
+      const vista = await respuesta.json().catch(() => null);
+      if (!vigente() || JSON.stringify(leer()) !== JSON.stringify(datos)) return;
+      if (!respuesta.ok || !vista?.token) throw new Error(vista?.message || "No se pudo calcular la corrección.");
+      const impacto = document.createElement("p");
+      impacto.className = "impacto-cobertura";
+      impacto.textContent = [
+        `${vista.plan || "Membresía"} · Pago #${vista.idPago}`,
+        `Período actual: ${formatDate(vista.inicioAnterior)} a ${formatDate(vista.finAnterior)}`,
+        `Período corregido: ${formatDate(vista.inicioNuevo)} a ${formatDate(vista.finNuevo)}`,
+        `Conserva ${textoDias(vista.duracionDias)} · Cupo ${vista.cupo.ilimitado ? "ilimitado" : `${vista.cupo.semanal} por semana como base del cupo total`}`,
+        `Asistencias pendientes que se podrán validar: ${vista.pendientesAtribuibles}`,
+        `Cobro adicional: ${formatImporte(vista.cobroAdicional)}`,
+        `Motivo: ${datos.motivo}`,
+      ].join("\n");
+      if (!await confirmarAccion({ titulo: "Corregir cobertura abonada", contenido: impacto,
+        accion: "Confirmar corrección", accionId: "correccion" }) || !vigente()) return;
+      const comando = { idSm: contrato.idSm, ...datos, token: vista.token };
+      const key = createFinancialIntent(slot, comando);
+      await confirmarCorreccionGuardada(dni, slot, { key, command: JSON.stringify(comando) });
+    } catch (error) {
+      if (vigente()) {
+        estado.textContent = error.message || "No se pudo verificar la operación.";
+        estado.dataset.estado = "advertencia";
+        estado.hidden = false;
+      }
+    } finally {
+      boton.disabled = false;
+      boton.textContent = pendingFinancialIntents(slot).length
+        ? "Revisar una corrección nueva" : "Revisar corrección";
+    }
+  });
+  card.append(panel);
+}
+
+function slotCorreccion(dni) {
+  return `correccion.${dni}.${getCurrentUser()?.username}`;
+}
+
+function mostrarCorreccionesPendientes(dni) {
+  const panel = document.getElementById("correccionesPendientes");
+  if (!panel || _currentDni !== dni || getCurrentUser()?.rol !== "ADMIN") return;
+  const slot = slotCorreccion(dni);
+  const pendientes = pendingFinancialIntents(slot);
+  panel.hidden = pendientes.length === 0;
+  panel.replaceChildren();
+  if (!pendientes.length) return;
+  const aviso = document.createElement("p");
+  aviso.textContent = "Hay correcciones pendientes de verificar. Reintentá con la confirmación original. Para hacer otro cambio, prepará una corrección nueva desde la membresía.";
+  panel.append(aviso);
+  for (const entrada of pendientes) {
+    const { idSm, inicio } = JSON.parse(entrada.command);
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "btn-secondary mt-2";
+    boton.dataset.accion = "reintentar-correccion";
+    boton.textContent = `Reintentar membresía #${idSm} · ${formatDate(inicio)}`;
+    boton.onclick = async () => {
+      boton.disabled = true;
+      await confirmarCorreccionGuardada(dni, slot, entrada);
+    };
+    panel.append(boton);
+  }
+}
+
+async function confirmarCorreccionGuardada(dni, slot, entrada) {
+  const { idSm, ...comando } = JSON.parse(entrada.command);
+  const ruta = `${API_URL}/${encodeURIComponent(dni)}/membresias/${idSm}/correccion-cobertura`;
+  let confirmada = false;
+  try {
+    const respuesta = await authFetch(ruta, { method: "POST", body: JSON.stringify(comando) });
+    if (respuesta.status === 204) {
+      completeFinancialIntent(slot, entrada.key);
+      confirmada = true;
+    } else if ([400, 404, 409, 422].includes(respuesta.status)) {
+      const error = await respuesta.json().catch(() => null);
+      completeFinancialIntent(slot, entrada.key);
+      if (_currentDni === dni) Alerta.error(textoParaAlerta(error?.message || "La corrección fue rechazada."));
+    } else {
+      throw new Error("Resultado incierto");
+    }
+  } catch {
+    if (_currentDni === dni) Alerta.warning("No se pudo verificar el resultado. Reintentá la misma corrección desde Membresías.");
+  }
+  if (_currentDni !== dni) return;
+  mostrarCorreccionesPendientes(dni);
+  if (confirmada) {
+    Alerta.success("Cobertura corregida. Se conservó el pago original.");
+    await actualizarCoberturaYPagos(dni);
+  }
+}
+
+function explicarAdelanto(card, texto) {
+  const nota = document.createElement("p");
+  nota.className = "text-xs text-gray-400 py-1";
+  nota.textContent = texto;
+  card.append(nota);
+}
+
+async function habilitarReprogramacion(card, dni, idSm, futuras) {
   const ruta = `${API_URL}/${encodeURIComponent(dni)}/membresias/${idSm}/reprogramacion`;
-  const panel = document.createElement("p");
-  panel.className = "whitespace-pre-line rounded-lg border border-amber-500/30 p-3 text-sm text-amber-300";
-  panel.setAttribute("role", "status");
   const abrir = document.createElement("button");
   abrir.type = "button";
-  abrir.className = "btn-secondary";
+  abrir.className = "btn-primary mt-2";
   abrir.dataset.accion = "reprogramar";
-  abrir.textContent = "Reprogramar";
-  const confirmar = abrir.cloneNode();
-  confirmar.dataset.accion = "confirmar-reprogramacion";
-  confirmar.textContent = "Confirmar reprogramación";
-  const cancelar = abrir.cloneNode();
-  cancelar.dataset.accion = "cancelar-reprogramacion";
-  cancelar.textContent = "Cancelar";
+  abrir.textContent = "Adelantar membresía a hoy";
   const vigente = () => _currentDni === dni && card.isConnected;
   const mensaje = async (res) => (await res.json().catch(() => null))?.message
     ?? "No se pudo reprogramar la membresía.";
-
-  try {
+  const consultar = async () => {
     const res = await authFetch(`${ruta}/vista-previa`);
-    if (!vigente()) return;
-    if (!res.ok) {
-      panel.textContent = await mensaje(res);
-      card.append(panel);
-      return;
-    }
-    const vista = await res.json();
-    card.append(abrir);
-    abrir.onclick = () => {
-      abrir.remove();
-      panel.textContent = [
-        `Adelantar membresía ya abonada · Cobro adicional: $${vista.cobroAdicional}`,
-        ...vista.contratos.map(c => {
-          const cupo = c.cupo.ilimitado ? "ilimitado" : `${c.cupo.semanal} por semana`;
-          const origen = c.cupo.deCatalogo ? "plan asociado" : "contratado";
-          return `Contrato #${c.idSm} (${textoDias(c.duracionDias)}): `
-            + `${formatDate(c.inicioAnterior)} a ${formatDate(c.finAnterior)} → `
-            + `${formatDate(c.inicioNuevo)} a ${formatDate(c.finNuevo)}. Cupo: ${cupo} (${origen})`;
-        }),
-      ].join("\n");
-      card.append(panel, confirmar, cancelar);
-    };
-    cancelar.onclick = () => {
-      panel.remove();
-      confirmar.remove();
-      cancelar.remove();
-      card.append(abrir);
-    };
-    confirmar.onclick = async () => {
-      confirmar.disabled = cancelar.disabled = true;
-      try {
-        const res = await authFetch(ruta, { method: "POST", body: JSON.stringify({ token: vista.token }) });
-        if (!vigente()) return;
-        if (res.ok) Alerta.success("Membresía reprogramada sin cobro adicional.");
-        else Alerta.error(await mensaje(res));
-      } catch {
-        if (vigente()) Alerta.error("No se pudo verificar el resultado de la reprogramación.");
-      } finally {
-        if (vigente()) {
-          confirmar.remove();
-          cancelar.remove();
-          await actualizarCoberturaYPagos(dni);
-        }
-      }
-    };
-  } catch {
-    if (vigente()) Alerta.error("No se pudo consultar la reprogramación de la membresía.");
+    if (!res.ok) throw new Error(await mensaje(res));
+    return res.json();
+  };
+  try {
+    await consultar();
+  } catch (error) {
+    // El servidor conoce restricciones adicionales (pago, fechas y cadena).
+    if (vigente()) explicarAdelanto(card, error.message || "No se pudo consultar el adelanto.");
+    return;
   }
+  if (!vigente()) return;
+  card.append(abrir);
+  abrir.onclick = async () => {
+    abrir.disabled = true;
+    let seIntentoGuardar = false;
+    try {
+      const vista = await consultar();
+      if (!vigente()) return;
+      const contenido = document.createElement("div");
+      const cobro = document.createElement("strong");
+      cobro.textContent = `Cobro adicional: ${formatImporte(vista.cobroAdicional)}`;
+      contenido.append(cobro);
+      for (const [i, c] of vista.contratos.entries()) {
+        const periodo = document.createElement("p");
+        const plan = futuras.find(f => f.idSm === c.idSm)?.nombreMembresia || "Membresía";
+        const cupo = c.cupo.ilimitado ? "ilimitado" : `${c.cupo.semanal} por semana como base del cupo total`;
+        periodo.className = "impacto-cobertura";
+        periodo.textContent = `${i === 0 ? "Se adelanta" : "Membresía posterior"} · ${plan}\n`
+          + `Actual: ${formatDate(c.inicioAnterior)} a ${formatDate(c.finAnterior)}\n`
+          + `Nuevo: ${formatDate(c.inicioNuevo)} a ${formatDate(c.finNuevo)}\n`
+          + `Conserva ${textoDias(c.duracionDias)} · Cupo ${cupo} (${c.cupo.deCatalogo ? "plan asociado" : "condiciones acordadas"})`;
+        contenido.append(periodo);
+      }
+      if (!await confirmarAccion({ titulo: "Adelantar membresía ya abonada", contenido,
+        accion: "Confirmar adelanto", accionId: "reprogramacion" }) || !vigente()) return;
+      seIntentoGuardar = true;
+      const res = await authFetch(ruta, { method: "POST", body: JSON.stringify({ token: vista.token }) });
+      if (!vigente()) return;
+      if (res.ok) Alerta.success("Membresía adelantada sin cobro adicional.");
+      else Alerta.error(textoParaAlerta(await mensaje(res)));
+    } catch (error) {
+      if (!vigente()) return;
+      if (!seIntentoGuardar) {
+        abrir.remove();
+        explicarAdelanto(card, error.message || "No se pudo consultar el adelanto.");
+      } else Alerta.error("No se pudo verificar el adelanto. Revisá los períodos resultantes.");
+    } finally {
+      abrir.disabled = false;
+      if (seIntentoGuardar && vigente()) await actualizarCoberturaYPagos(dni);
+    }
+  };
 }
 
 async function cargarRutinaActiva(dni) {
@@ -510,8 +739,8 @@ async function cargarSocio(dni) {
     const colorIndex = Math.abs(hash) % colors.length;
 
     const avatarEl = document.getElementById("avatarSocio");
-    avatarEl.className = `relative w-24 h-24 rounded-2xl flex items-center justify-center text-3xl font-black border-2 transition-all duration-300 ${colors[colorIndex]}`;
-    avatarEl.innerHTML = `<span>${iniciales || "--"}</span>`;
+    avatarEl.className = `relative w-12 h-12 rounded-xl flex items-center justify-center text-lg font-bold border ${colors[colorIndex]}`;
+    avatarEl.textContent = iniciales || "--";
 
     // Decorative glow
     document.getElementById("avatarDecoration").className =
@@ -545,19 +774,24 @@ async function cargarSocio(dni) {
 }
 
 /* ===== HISTORIAL DE PAGOS ===== */
+function getPagosSocio(dni) {
+  cachePagos ??= authFetch(`${API_URL}/${dni}/pagos`)
+    .then(res => res.ok ? res.json() : null)
+    .catch(() => null);
+  return cachePagos;
+}
+
 async function cargarHistorialPagos(dni) {
   const tbody = document.getElementById("tablaPagosBody");
 
   try {
-    const res = await authFetch(`${API_URL}/${dni}/pagos`);
-    if (!res.ok) throw new Error("Error cargando pagos");
-
-    const pagos = await res.json();
+    const pagos = await getPagosSocio(dni);
+    if (!pagos) throw new Error("Error cargando pagos");
 
     if (!pagos || pagos.length === 0) {
       tbody.innerHTML = `
                 <tr>
-                    <td colspan="5">
+                    <td colspan="4">
                         <div class="empty-state py-8">
                             <div class="empty-state-icon">
                                 <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
@@ -573,6 +807,7 @@ async function cargarHistorialPagos(dni) {
       return;
     }
 
+    const puedeAnular = getCurrentUser()?.rol === "ADMIN";
     tbody.innerHTML = pagos
       .map((pago) => {
         const fecha = formatDate(pago.fecha);
@@ -586,10 +821,9 @@ async function cargarHistorialPagos(dni) {
         else if (pago.estado === "PENDIENTE")
           dotColor = "bg-yellow-500 shadow-[0_0_8px_rgba(234,179,8,0.5)]";
 
-        // Solo mostrar botón anular si está PAGADO
         const btnAnular =
-          pago.estado === "PAGADO"
-            ? `<button data-id="${pago.idPago}" data-monto="${pago.monto}" class="btn-anular w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10 transition-colors" title="Anular Pago">
+          puedeAnular && pago.estado === "PAGADO"
+            ? `<button data-id="${pago.idPago}" data-monto="${pago.monto}" class="btn-anular w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10 transition-colors" aria-label="Anular pago #${pago.idPago}" title="Anular pago">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                     </svg>
@@ -604,6 +838,7 @@ async function cargarHistorialPagos(dni) {
                             <span class="text-sm text-gray-400 font-medium group-hover:text-gray-300 transition-colors">${fecha}</span>
                         </div>
                         <span class="text-xs text-gray-500">${textoParaAlerta(pago.estado ?? "Sin estado")}</span>
+                        ${pago.registradoEn ? `<span class="block text-xs text-gray-400" title="Registro en Argentina">Cargado ${formatoRegistroCobro.format(new Date(pago.registradoEn))}</span>` : ""}
                     </td>
                     <td class="py-3 px-4 max-w-[120px] truncate text-sm text-gray-300 font-medium" title="${detalles}">${detalles}</td>
                     <td class="py-3 px-4 text-right">
@@ -631,7 +866,7 @@ async function cargarHistorialPagos(dni) {
     console.error("Error cargando pagos:", err);
     tbody.innerHTML = `
             <tr>
-                <td colspan="5">
+                <td colspan="4">
                     <div class="empty-state py-8">
                         <p class="text-red-400 text-sm">Error al cargar los pagos</p>
                     </div>

@@ -62,10 +62,26 @@ class AtribucionAsistenciaService {
         } while (expandido);
 
         var usados = new HashMap<Integer, Long>();
-        for (Object[] fila : asistencias.asistenciasConFechaComercial(dni)) {
+        var filas = asistencias.asistenciasConFechaComercial(dni).stream()
+                .filter(fila -> ventanas.stream().anyMatch(p -> p.cubre((LocalDate) fila[1]))).toList();
+        var reservadas = new HashSet<Asistencia>();
+        // D10 conserva visitas concretas. Reservarlas antes de repartir el saldo,
+        // siempre que sigan cubiertas por el mismo contrato y quepa la reserva.
+        for (Object[] fila : filas) {
             var fecha = (LocalDate) fila[1];
-            if (ventanas.stream().noneMatch(p -> p.cubre(fecha))) continue;
             var asistencia = (Asistencia) fila[0];
+            if (!asistencia.tieneReservaCorreccion()) continue;
+            var contrato = asistencia.getContrato();
+            if (candidatos.contains(contrato) && contrato.cubre(fecha)
+                    && usados.getOrDefault(contrato.getIdSm(), 0L) < cupo(contrato)) {
+                usados.merge(contrato.getIdSm(), 1L, Long::sum);
+                reservadas.add(asistencia);
+            }
+        }
+        for (Object[] fila : filas) {
+            var fecha = (LocalDate) fila[1];
+            var asistencia = (Asistencia) fila[0];
+            if (reservadas.contains(asistencia)) continue;
             var elegibles = candidatos.stream().filter(p -> p.cubre(fecha))
                     .filter(p -> usados.getOrDefault(p.getIdSm(), 0L) < cupo(p)).toList();
             var primero = elegibles.isEmpty() ? null : elegibles.get(0);

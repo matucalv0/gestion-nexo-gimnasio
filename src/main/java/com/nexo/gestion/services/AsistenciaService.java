@@ -1,8 +1,10 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.entity.Asistencia;
 import com.nexo.gestion.entity.AsistenciaSocioId;
+import com.nexo.gestion.entity.EstadoAsistencia;
 import com.nexo.gestion.entity.Socio;
 import com.nexo.gestion.repository.AsistenciaRepository;
 import com.nexo.gestion.repository.SocioMembresiaRepository;
@@ -12,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.*;
 
@@ -69,7 +72,7 @@ public class AsistenciaService {
             LocalDate hasta, String q) {
         // Defaults: últimos 30 días si no se especifica
         if (hasta == null) {
-            hasta = LocalDate.now();
+            hasta = CoberturaTemporal.hoy();
         }
         if (desde == null) {
             desde = hasta.minusDays(30);
@@ -84,16 +87,13 @@ public class AsistenciaService {
 
         org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size);
 
-        // Convertir LocalDate a LocalDateTime para la query
-        java.time.LocalDateTime fechaDesde = desde.atStartOfDay();
-        java.time.LocalDateTime fechaHasta = hasta.atTime(java.time.LocalTime.MAX);
-
-        org.springframework.data.domain.Page<Asistencia> pageResult = asistenciaRepository.buscarAsistenciasPaginadas(q,
-                fechaDesde, fechaHasta, pageable);
+        // La consulta aplica el rango de días comerciales sobre los instantes almacenados.
+        var pageResult = asistenciaRepository.buscarAsistenciasPaginadas(q, desde, hasta.plusDays(1), pageable);
 
         List<AsistenciaDTO> content = pageResult.getContent()
                 .stream()
-                .map(this::convertirAAsistenciaDTO)
+                .map(fila -> new AsistenciaDTO(fila.getNombre(), fila.getDni(), LocalDateTime.parse(fila.getFechaHora()),
+                        fila.getEstado() == null ? null : EstadoAsistencia.valueOf(fila.getEstado())))
                 .toList();
 
         return new PageResponseDTO<>(

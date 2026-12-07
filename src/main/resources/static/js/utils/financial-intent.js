@@ -38,12 +38,13 @@ export function completeFinancialIntent(slot, key) {
   else sessionStorage.removeItem(storageKey(slot));
 }
 
-export async function offerPendingFinancialIntents(slot, endpoint, transport, alerts, onReject) {
+export async function offerPendingFinancialIntents(slot, endpoint, transport, alerts, onReject,
+  confirmar = mensaje => window.confirm(mensaje)) {
   for (const entry of pendingFinancialIntents(slot)) {
     try {
       const command = JSON.parse(entry.command);
       const descripcion = endpoint === "/pagos" && command.dniSocio ? ` para el socio ${command.dniSocio}` : "";
-      if (!window.confirm(`Hay una operación pendiente${descripcion}. ¿Reintentar la operación original?`)) continue;
+      if (!await confirmar(`Hay una operación pendiente${descripcion}. ¿Reintentar la operación original?`)) continue;
       const response = await transport(endpoint, {
         method: "POST",
         body: JSON.stringify({ ...command, idempotencyKey: entry.key }),

@@ -2,6 +2,7 @@ package com.nexo.gestion.services;
 
 import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.dto.ReprogramacionDTO;
+import com.nexo.gestion.dto.CorreccionCoberturaDTO;
 import com.nexo.gestion.entity.EstadoPago;
 import com.nexo.gestion.entity.SocioMembresia;
 import com.nexo.gestion.exceptions.ObjetoNoEncontradoException;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.temporal.ChronoUnit;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -36,11 +38,13 @@ public class ReprogramacionService {
     private final MembresiaRepository planes;
     private final ReconstruccionCoberturaService reconstruccion;
     private final AtribucionAsistenciaService atribucion;
+    private final CoberturaRetroactivaService retroactiva;
     private final SecretKeySpec clave;
 
     public ReprogramacionService(SocioRepository socios, SocioMembresiaRepository contratos, PagoRepository pagos,
                                   MembresiaRepository planes,
                                   ReconstruccionCoberturaService reconstruccion, AtribucionAsistenciaService atribucion,
+                                  CoberturaRetroactivaService retroactiva,
                                   @Value("${jwt.secret}") String secreto) {
         this.socios = socios;
         this.contratos = contratos;
@@ -48,6 +52,7 @@ public class ReprogramacionService {
         this.planes = planes;
         this.reconstruccion = reconstruccion;
         this.atribucion = atribucion;
+        this.retroactiva = retroactiva;
         this.clave = new SecretKeySpec(secreto.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
@@ -75,13 +80,96 @@ public class ReprogramacionService {
         propuesta.cambios().get(0).movimiento().contrato().getSocio().setActivo(true);
     }
 
+    @Transactional
+    public CorreccionCoberturaDTO vistaCorreccion(String dni, int idSm, CorreccionCoberturaDTO.Solicitud solicitud) {
+        var actor = FinancialCommandIdentity.administrador();
+        var identidad = bloquearSocio(dni);
+        return prepararCorreccion(dni, idSm, solicitud, actor, identidad, CoberturaTemporal.hoy()).vista();
+    }
+
+    @Transactional
+    public void confirmarCorreccion(String dni, int idSm, CorreccionCoberturaDTO.Solicitud solicitud) {
+        var actor = FinancialCommandIdentity.administrador();
+        var identidad = bloquearSocio(dni);
+        if (solicitud.token() == null) throw conflicto("Consultá el impacto antes de confirmar");
+        var hoy = CoberturaTemporal.hoy();
+        // Vincular también el DNI de la ruta al contrato antes de aceptar una repetición.
+        if (contratos.findBySocioDniOrderByFechaInicioAscIdSmAsc(dni).stream().noneMatch(c -> c.getIdSm() == idSm)) {
+            throw new ObjetoNoEncontradoException("membresía del socio");
+        }
+        if (contratos.correccionConfirmada(idSm, actor, solicitud.inicio(), solicitud.motivo(), solicitud.token())) return;
+        var propuesta = prepararCorreccion(dni, idSm, solicitud, actor, identidad, hoy);
+        var vista = propuesta.vista();
+        if (!MessageDigest.isEqual(vista.token().getBytes(StandardCharsets.UTF_8),
+                solicitud.token().getBytes(StandardCharsets.UTF_8)) || !hoy.equals(CoberturaTemporal.hoy())) {
+            throw conflicto("La vista previa quedó obsoleta. Volvé a consultar el impacto");
+        }
+        var objetivo = propuesta.objetivo();
+        var anterior = objetivo.getPredecesor();
+        contratos.registrarCorreccion(idSm, vista.idPago(), vista.inicioAnterior(), vista.finAnterior(),
+                vista.inicioNuevo(), vista.finNuevo(), actor, solicitud.motivo(), vista.token());
+        if (anterior != null || !objetivo.isDependenciaConocida()) {
+            contratos.registrarDependencia(idSm, vista.idPago(), objetivo.isDependenciaConocida(),
+                    anterior == null ? null : anterior.getIdSm(), true, null);
+            objetivo.establecerPredecesor(null);
+        }
+        objetivo.setFechaInicio(vista.inicioNuevo());
+        objetivo.setFechaHasta(vista.finNuevo());
+        propuesta.atribuciones().aplicar(objetivo);
+        objetivo.getSocio().setActivo(contratos.estaActivoEnFecha(dni, hoy));
+    }
+
+    private record Correccion(SocioMembresia objetivo, CorreccionCoberturaDTO vista,
+                              CoberturaRetroactivaService.Atribuciones atribuciones) {}
+
+    private Correccion prepararCorreccion(String dni, int idSm, CorreccionCoberturaDTO.Solicitud solicitud,
+                                          String actor, long identidad, LocalDate hoy) {
+        var inicio = solicitud.inicio();
+        if (inicio == null || !inicio.isBefore(hoy) || solicitud.motivo() == null
+                || solicitud.motivo().isBlank() || solicitud.motivo().length() > 500) {
+            throw conflicto("Indicá un inicio anterior a hoy y el motivo de la corrección");
+        }
+        var historial = contratos.findBySocioDniOrderByFechaInicioAscIdSmAsc(dni);
+        var objetivo = historial.stream().filter(c -> c.getIdSm() == idSm).findFirst()
+                .orElseThrow(() -> new ObjetoNoEncontradoException("membresía del socio"));
+        var anterior = objetivo.getFechaInicio();
+        var finAnterior = objetivo.getFechaHasta();
+        if (!objetivo.isActivo() || anterior == null || finAnterior == null || finAnterior.equals(LocalDate.MAX)
+                || finAnterior.isBefore(anterior) || anterior.equals(inicio)) {
+            throw conflicto("Se requiere una membresía habilitada, con fechas verificables y un inicio distinto");
+        }
+        int duracion = Math.toIntExact(ChronoUnit.DAYS.between(anterior, finAnterior) + 1);
+        var nuevo = new CoberturaTemporal.Periodo(inicio, CoberturaTemporal.fin(inicio, duracion));
+        retroactiva.verificarHueco(historial, objetivo, nuevo);
+        if (historial.stream().anyMatch(c -> c.isActivo() && c.getPredecesor() != null
+                && c.getPredecesor().getIdSm().equals(idSm))) {
+            throw conflicto("La corrección afecta una renovación dependiente; se requiere resolución administrativa");
+        }
+        if (objetivo.getDuracionContratada() == null) planes.bloquearPlanesDeContratos(List.of(idSm));
+        var condiciones = CondicionesAsistencia.resolver(objetivo)
+                .orElseThrow(() -> conflicto("La membresía no tiene un cupo verificable"));
+        int pago = verificarPago(dni, objetivo);
+        var atribuciones = retroactiva.prepararAsistencias(dni, objetivo, nuevo, condiciones.cupoTotal());
+        var token = firmar(Arrays.asList("correccion-retro-v1", actor, identidad, hoy, idSm, pago,
+                objetivo.getVersion(), anterior, finAnterior, inicio, nuevo.fin(), solicitud.motivo(),
+                objetivo.nombrePlan(), objetivo.getPrecio(), condiciones.cupoSemanal(), condiciones.diasBase(),
+                condiciones.deCatalogo(), atribuciones.huella()));
+        var cupo = new ReprogramacionDTO.Cupo(condiciones.cupoSemanal(), condiciones.ilimitado(), condiciones.deCatalogo());
+        var vista = new CorreccionCoberturaDTO(pago, objetivo.nombrePlan(), anterior, finAnterior, inicio, nuevo.fin(),
+                duracion, cupo, atribuciones.pendientes().size(), BigDecimal.ZERO, token);
+        return new Correccion(objetivo, vista, atribuciones);
+    }
+
+    private long bloquearSocio(String dni) {
+        return socios.bloquearIdentidadCobertura(dni).orElseThrow(() -> new ObjetoNoEncontradoException("socio"));
+    }
+
     private record Cambio(ReconstruccionCoberturaService.Movimiento movimiento, int pago) {}
     private record Propuesta(List<Cambio> cambios, ReprogramacionDTO vista) {}
 
     private Propuesta preparar(String dni, int idSm) {
         String actor = FinancialCommandIdentity.actor();
-        long identidad = socios.bloquearIdentidadCobertura(dni)
-                .orElseThrow(() -> new ObjetoNoEncontradoException("socio"));
+        long identidad = bloquearSocio(dni);
         var hoy = CoberturaTemporal.hoy();
         var historial = contratos.findBySocioDniOrderByFechaInicioAscIdSmAsc(dni);
         var objetivo = historial.stream().filter(p -> p.getIdSm() == idSm).findFirst()

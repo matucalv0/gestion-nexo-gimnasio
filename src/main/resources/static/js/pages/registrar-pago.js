@@ -1,9 +1,10 @@
-import { checkAuth, logout } from "../auth/auth.js";
+import { checkAuth, logout, getCurrentUser } from "../auth/auth.js";
 import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { renderTabla } from "../ui/tabla.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
-import { ajustarFechaPersonalizada, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura } from "../utils/pago-cobertura.js";
+import { fechaComercialISO, formatDate } from "../utils/date-utils.js";
+import { ajustarFechaPersonalizada, crearVistaPreviaCobertura, formatImporte, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura } from "../utils/pago-cobertura.js";
 
 checkAuth();
 
@@ -15,11 +16,23 @@ let descuentosCache = [];
 let socioSeleccionado = null;
 let isSubmitting = false;
 let montada = false;
+let vistaPrevia;
 
 /* ================== INIT ================== */
 export async function init() {
   montada = true;
-  await recuperarPagosPendientes("pago", authFetch, Alerta, document.getElementById("impactoPago"));
+  const panel = document.getElementById("impactoPago");
+  const total = document.getElementById("lblTotal");
+  vistaPrevia = crearVistaPreviaCobertura(panel, authFetch, impacto => {
+    if (!total?.isConnected || impacto.inicio) return;
+    total.textContent = formatImporte(impacto.monto);
+    document.getElementById("lblSubtotal").textContent = total.textContent;
+    const filas = detallesBody.querySelectorAll("tr");
+    impacto.preciosCotizados?.forEach((importe, i) => {
+      if (filas[i]?.cells[3]) filas[i].cells[3].textContent = formatImporte(importe);
+    });
+  });
+  await recuperarPagosPendientes("pago", authFetch, Alerta, panel);
   if (!montada) return;
   // Cargar datos en paralelo para mayor velocidad
   await Promise.all([
@@ -52,12 +65,28 @@ export async function init() {
   pagoForm.addEventListener("submit", registrarPago);
 
   document.getElementById("modalidadPago")?.addEventListener("change", () => {
-    document.getElementById("impactoPago").hidden = true;
     actualizarVisibilidadFechaInicio();
   });
-  document.getElementById("fechaCustom")?.addEventListener("change", () => {
-    document.getElementById("impactoPago").hidden = true;
+  document.getElementById("fechaCustom")?.addEventListener("input", actualizarImpacto);
+  document.getElementById("fechaCustom")?.addEventListener("change", actualizarImpacto);
+  medioPago.addEventListener("change", actualizarImpacto);
+  empleado.addEventListener("change", actualizarImpacto);
+  const fechaCobro = document.getElementById("fechaCobro");
+  const ayer = new Date(`${fechaComercialISO()}T12:00Z`);
+  ayer.setUTCDate(ayer.getUTCDate() - 1);
+  fechaCobro.max = ayer.toISOString().slice(0, 10);
+  document.getElementById("cobroAnterior").addEventListener("change", () => {
+    actualizarVisibilidadFechaInicio();
+    calcularTotalesConPreview();
   });
+  document.getElementById("importeAcreditado").addEventListener("input", calcularTotalesConPreview);
+  for (const campo of ["fechaCobro", "motivoRegistroTardio", "referenciaCobro"]) {
+    document.getElementById(campo).addEventListener("change", actualizarImpacto);
+    document.getElementById(campo).addEventListener("input", () => {
+      vistaPrevia.actualizar(null);
+      actualizarResumenCobro();
+    });
+  }
 
   buscarSocio.addEventListener("input", buscarSocioHandler);
 
@@ -93,6 +122,9 @@ export async function init() {
 
 export function destroy() {
   montada = false;
+  vistaPrevia?.invalidar();
+  detalles = [];
+  socioSeleccionado = null;
   document.removeEventListener("keydown", atajoRegistrarPago);
 }
 
@@ -212,7 +244,6 @@ async function buscarSocioHandler() {
       socioSeleccionado = s;
       buscarSocio.value = `${s.nombre} (${s.dni})`;
       resultadosSocio.classList.add("hidden");
-      document.getElementById("impactoPago").hidden = true;
       elegirModalidadInicial();
     });
 
@@ -230,6 +261,8 @@ function onTipoDetalleChange() {
   cantidad.value = tipoDetalle.value === "MEMBRESIA" ? 1 : cantidad.value;
   cantidad.disabled = tipoDetalle.value === "MEMBRESIA";
 
+  producto.value = "";
+  membresia.value = "";
   precio.value = "";
   precioMembresia.value = "";
 
@@ -238,18 +271,17 @@ function onTipoDetalleChange() {
   if (spanInfo) spanInfo.textContent = "";
 
   // Mostrar/ocultar selector de fecha inicio según tipo
-  actualizarVisibilidadFechaInicio();
-
   // Bloquear descuento si es producto
   const descuentoSelect = document.getElementById("descuento");
   if (descuentoSelect) {
-    descuentoSelect.disabled = tipoDetalle.value === "PRODUCTO";
+    descuentoSelect.disabled = tipoDetalle.value === "PRODUCTO" && !detalles.some(d => d.idMembresia != null);
     // Si cambia a Producto, resetear el descuento seleccionado
-    if (tipoDetalle.value === "PRODUCTO") {
+    if (descuentoSelect.disabled) {
       descuentoSelect.value = "";
     }
   }
 
+  actualizarVisibilidadFechaInicio();
   // Actualizar HUD con los items ya en el carrito (sin preview ya que se limpiaron los precios)
   calcularTotales();
 }
@@ -340,7 +372,6 @@ function agregarDetalle() {
   }
 
   detalles.push(detalle);
-  renderDetalles();
 
   // Limpiar los inputs después de agregar el detalle
   producto.value = "";
@@ -348,6 +379,7 @@ function agregarDetalle() {
   cantidad.value = 1;
   precio.value = "";
   precioMembresia.value = "";
+  renderDetalles();
 }
 
 /* Ocultar tabla si no hay detalles */
@@ -398,7 +430,7 @@ function renderDetalles() {
       });
     });
   }
-  calcularTotales();
+  calcularTotalesConPreview();
   actualizarVisibilidadFechaInicio();
 }
 
@@ -476,7 +508,7 @@ function calcularTotalesConPreview() {
     ...(precioPreview > 0
       ? [{ cantidad: cantidadPreview, precioUnitario: precioPreview, idMembresia: esMembresia ? Number(membresia.value) : undefined, idProducto: !esMembresia ? Number(producto.value) : undefined }]
       : []),
-  ];
+  ].map(detalle => importeParaDetalle(detalle));
 
   const descuentoSelect = document.getElementById("descuento");
   const lblSubtotal = document.getElementById("lblSubtotal");
@@ -491,7 +523,7 @@ function calcularTotalesConPreview() {
 
   // 2. Calcular descuento (SOLO sobre membresías)
   let descuentoMontoPreview = 0;
-  if (descuentoSelect && descuentoSelect.value) {
+  if (!registroTardioActivo() && descuentoSelect && descuentoSelect.value) {
     const descId = Number(descuentoSelect.value);
     const descObj = descuentosCache.find((d) => d.idDescuento === descId);
     if (descObj) {
@@ -516,62 +548,77 @@ function calcularTotalesConPreview() {
   if (lblSubtotal) lblSubtotal.textContent = formatter.format(subtotalPreview);
   if (lblDescuento) lblDescuento.textContent = "-" + formatter.format(descuentoMontoPreview);
   if (lblTotal) lblTotal.textContent = formatter.format(totalPreview);
+  actualizarImpacto();
 }
 
-/* Versión silenciosa de agregarDetalle que retorna true/false */
-function agregarDetalleSilencioso() {
+function detalleSeleccionado() {
   const tipo = tipoDetalle.value;
-  let precioUnitario;
-
-  if (tipo === "PRODUCTO") {
-    if (!producto.value) {
-      Alerta.warning("Seleccione un producto");
-      return false;
-    }
-    precioUnitario = Number(precio.value);
-  } else {
-    if (!membresia.value) {
-      Alerta.warning("Seleccione una membresía");
-      return false;
-    }
-    if (!socioSeleccionado) {
-      Alerta.warning("Seleccioná un socio para registrar el pago de membresía");
-      return false;
-    }
-    precioUnitario = Number(precioMembresia.value);
-  }
-
-  if (!precioUnitario || precioUnitario <= 0) {
-    Alerta.error("El ítem seleccionado no tiene precio");
-    return false;
-  }
-
-  let detalle;
-  if (tipo === "PRODUCTO") {
-    detalle = {
+  if (tipo === "PRODUCTO" && producto.value) {
+    return {
       idProducto: Number(producto.value),
       cantidad: Number(cantidad.value),
-      precioUnitario,
+      precioUnitario: Number(precio.value),
     };
-  } else {
-    detalle = {
+  }
+  if (tipo === "MEMBRESIA" && membresia.value) {
+    return {
       idSocio: socioSeleccionado ? socioSeleccionado.dni : null,
       idMembresia: Number(membresia.value),
       cantidad: 1,
-      precioUnitario,
+      precioUnitario: Number(precioMembresia.value),
     };
   }
+  return null;
+}
 
-  detalles.push(detalle);
-  renderDetalles();
+function armarComando() {
+  const seleccionado = detalleSeleccionado();
+  const items = (seleccionado ? [...detalles, seleccionado] : detalles).map(importeParaDetalle);
+  const tieneMembresia = items.some(d => d.idMembresia != null);
+  const modalidadInicio = tieneMembresia ? document.getElementById("modalidadPago").value : null;
+  return {
+    estado: "PAGADO",
+    dniSocio: socioSeleccionado?.dni ?? null,
+    idMedioPago: Number(medioPago.value),
+    dniEmpleado: empleado.value,
+    idDescuento: registroTardioActivo() ? null : Number(document.getElementById("descuento").value) || null,
+    fechaInicioMembresia: modalidadInicio === "PERSONALIZADA" ? document.getElementById("fechaCustom").value : null,
+    detalles: items,
+    ...(tieneMembresia && { modalidadInicio }),
+    ...(registroTardioActivo() && {
+      fechaCobro: document.getElementById("fechaCobro").value,
+      motivoRegistroTardio: document.getElementById("motivoRegistroTardio").value.trim(),
+      referenciaCobro: document.getElementById("referenciaCobro").value.trim() || null,
+    }),
+  };
+}
 
-  // Limpiar selección del detalle para evitar duplicados
-  producto.value = "";
-  membresia.value = "";
-  precio.value = "";
-  precioMembresia.value = "";
+function importeParaDetalle(detalle) {
+  return registroTardioActivo() && detalle.idMembresia != null
+    ? { ...detalle, precioUnitario: Number(document.getElementById("importeAcreditado").value) }
+    : detalle;
+}
 
-  return true;
+function registroTardioActivo() {
+  return !document.getElementById("registroTardio").hidden && document.getElementById("cobroAnterior").checked;
+}
+
+function actualizarResumenCobro() {
+  const fecha = document.getElementById("fechaCobro").value;
+  document.getElementById("resumenFechaCobro").textContent = registroTardioActivo()
+    ? `Fecha del cobro: ${fecha ? formatDate(fecha) : "por indicar"}`
+    : "Fecha del cobro: hoy (Argentina)";
+}
+
+function actualizarImpacto() {
+  actualizarResumenCobro();
+  const comando = armarComando();
+  const lista = comando.detalles.length && comando.idMedioPago && comando.dniEmpleado &&
+    (!comando.modalidadInicio || comando.dniSocio &&
+     (comando.modalidadInicio !== "PERSONALIZADA" || comando.fechaInicioMembresia)) &&
+    (!registroTardioActivo() || comando.fechaCobro && comando.motivoRegistroTardio &&
+      document.getElementById("importeAcreditado").value && document.getElementById("importeAcreditado").validity.valid);
+  vistaPrevia.actualizar(lista ? comando : null);
 }
 
 /* ================== SUBMIT ================== */
@@ -581,38 +628,20 @@ async function registrarPago(e) {
   if (isSubmitting) return;
   const formulario = document.getElementById("pagoForm");
 
-  // Auto-agregar detalle pendiente del formulario si hay algo seleccionado
-  const tipo = tipoDetalle.value;
-  let tieneDetallePendiente = false;
-
-  if (tipo === "PRODUCTO" && producto.value) {
-    tieneDetallePendiente = true;
-  } else if (tipo === "MEMBRESIA" && membresia.value) {
-    tieneDetallePendiente = true;
-  }
-
-  if (tieneDetallePendiente) {
-    // Intentar agregar el detalle pendiente silenciosamente
-    const detalleAgregado = agregarDetalleSilencioso();
-    if (!detalleAgregado) {
-      // Si falla la validación del detalle, no continuar
-      return;
-    }
-  }
-
-  if (detalles.length === 0)
+  const data = armarComando();
+  if (data.detalles.length === 0)
     return Alerta.warning("El pago debe tener al menos un detalle");
+  if (data.detalles.some(d => !(d.precioUnitario > 0)))
+    return Alerta.warning("Hay un ítem sin precio.");
 
-  // Validar que si hay membresías en el pago, se haya seleccionado un socio
-  const tieneMembresia = detalles.some((d) => d.idMembresia != null);
-  if (tieneMembresia && !socioSeleccionado) {
+  if (data.modalidadInicio && !data.dniSocio) {
     return Alerta.warning("Seleccioná un socio antes de registrar un pago de membresía");
   }
-  const modalidadInicio = tieneMembresia
-    ? document.getElementById("modalidadPago").value || modalidadPredeterminada(socioSeleccionado) : null;
-  const fechaInicioMembresia = modalidadInicio === "PERSONALIZADA" ? document.getElementById("fechaCustom").value : null;
-  if (modalidadInicio === "PERSONALIZADA" && !fechaInicioMembresia) {
+  if (data.modalidadInicio === "PERSONALIZADA" && !data.fechaInicioMembresia) {
     return Alerta.warning("Seleccioná una fecha de inicio personalizada.");
+  }
+  if (registroTardioActivo() && (!data.fechaCobro || !data.motivoRegistroTardio)) {
+    return Alerta.warning("Indicá la fecha del cobro y el motivo del registro tardío.");
   }
 
   if (!medioPago.value) return Alerta.warning("Seleccione un medio de pago");
@@ -634,22 +663,10 @@ async function registrarPago(e) {
     `;
   }
 
-  const data = {
-    estado: "PAGADO",
-    dniSocio: socioSeleccionado ? socioSeleccionado.dni : null,
-    idMedioPago: Number(medioPago.value),
-    dniEmpleado: empleado.value,
-    idDescuento: document.getElementById("descuento").value
-      ? Number(document.getElementById("descuento").value)
-      : null,
-    fechaInicioMembresia,
-    detalles: detalles.map(detalle => ({ ...detalle })),
-  };
-  if (tieneMembresia) data.modalidadInicio = modalidadInicio;
-
   try {
     const resultado = await registrarPagoConCobertura({
       slot: "pago", comando: data, transport: authFetch, alertas: Alerta, panel: document.getElementById("impactoPago"),
+      vistaPrevia, medio: medioPago.selectedOptions[0]?.textContent,
     });
     if (!resultado) return;
     if (resultado.estado === "ANULADO" || resultado.estado === "ELIMINADO")
@@ -695,6 +712,12 @@ function actualizarVisibilidadFechaInicio() {
   const tieneMembresia = tipoDetalle.value === "MEMBRESIA" || detalles.some(d => d.idMembresia != null);
   const mostrar = Boolean(socioSeleccionado && tieneMembresia);
   grupo.classList.toggle("hidden", !mostrar);
+  document.getElementById("registroTardio").hidden = !(mostrar && getCurrentUser()?.rol === "ADMIN");
+  const campos = document.getElementById("camposCobroAnterior");
+  campos.hidden = !registroTardioActivo();
+  campos.querySelectorAll("input, textarea").forEach(campo => { campo.disabled = campos.hidden; });
+  document.getElementById("descuento").disabled = registroTardioActivo() || !tieneMembresia;
   ajustarFechaPersonalizada(mostrar ? document.getElementById("modalidadPago").value : null,
     document.getElementById("fechaCustom"));
+  actualizarImpacto();
 }

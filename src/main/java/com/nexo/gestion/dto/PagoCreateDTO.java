@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
 
@@ -30,6 +31,11 @@ public class PagoCreateDTO {
     private ModalidadInicio modalidadInicio;
     private String confirmacionImpacto;
     private String idempotencyKey; // opcional: token único generado por el cliente para evitar doble cobro
+    private LocalDate fechaCobro;
+    @Size(max = 500)
+    private String motivoRegistroTardio;
+    @Size(max = 120)
+    private String referenciaCobro;
     @NotNull
     @Valid
     private List<DetallePagoCreateDTO> detalles = new ArrayList<>();
@@ -109,6 +115,15 @@ public class PagoCreateDTO {
 
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;
+    }
+
+    public LocalDate getFechaCobro() { return fechaCobro; }
+    public void setFechaCobro(LocalDate fechaCobro) { this.fechaCobro = fechaCobro; }
+    public String getMotivoRegistroTardio() { return motivoRegistroTardio; }
+    public void setMotivoRegistroTardio(String motivo) { this.motivoRegistroTardio = motivo == null ? null : motivo.strip(); }
+    public String getReferenciaCobro() { return referenciaCobro; }
+    public void setReferenciaCobro(String referencia) {
+        this.referenciaCobro = referencia == null || referencia.isBlank() ? null : referencia.strip();
     }
 }
 

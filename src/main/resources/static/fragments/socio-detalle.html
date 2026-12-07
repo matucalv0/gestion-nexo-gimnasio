@@ -1,12 +1,12 @@
-<main class="flex justify-center min-h-screen p-6 pt-8">
+<main class="ficha-socio flex justify-center min-h-screen p-4 pt-6">
   <div class="w-full max-w-7xl">
     <!-- HEADER -->
     <header
-      class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8"
+      class="flex flex-wrap items-center justify-between gap-3 mb-4"
     >
       <div class="flex items-center gap-4">
         <div
-          class="w-12 h-12 rounded-xl bg-[#111] flex items-center justify-center border border-[#222]"
+          class="ficha-cabecera-icono w-12 h-12 rounded-xl bg-[#111] flex items-center justify-center border border-[#222]"
         >
           <svg
             class="w-6 h-6 text-[var(--orange)]"
@@ -26,7 +26,6 @@
           <h1 class="text-2xl font-bold text-white tracking-tight">
             Ficha del Socio
           </h1>
-          <p class="text-sm text-gray-500 mt-0.5">Detalle y membresías</p>
         </div>
       </div>
       <div class="flex items-center gap-3">
@@ -47,18 +46,18 @@
               d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"
             />
           </svg>
-          Volver al Listado
+          Volver a socios
         </a>
       </div>
     </header>
 
     <!-- HERO: IDENTIDAD + ESTADO -->
-    <div class="glass-card mb-6 p-6">
+    <div class="ficha-hero glass-card mb-4 p-5">
       <div
-        class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6"
+          class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
       >
         <!-- Info principal del socio -->
-        <div class="flex items-center gap-5">
+        <div class="flex items-center gap-4 min-w-0">
           <!-- Avatar Dinámico -->
           <div id="avatarContainer" class="relative">
             <div
@@ -72,7 +71,7 @@
               <span>--</span>
             </div>
           </div>
-          <div>
+          <div class="min-w-0 ficha-identidad">
             <h2
               id="nombreSocio"
               class="text-2xl font-bold text-white tracking-tight"
@@ -128,7 +127,7 @@
         </div>
 
         <!-- Estado prominente -->
-        <div class="flex flex-col items-start lg:items-end gap-3 mt-4 lg:mt-0">
+        <div class="ficha-estado flex flex-col items-start lg:items-end gap-2">
           <div
             id="statusBadge"
             class="inline-flex items-center px-4 py-1.5 rounded-full text-sm font-bold bg-[#111] border border-[#222]"
@@ -149,7 +148,7 @@
               <p
                 class="text-[10px] text-gray-500 uppercase tracking-widest font-bold"
               >
-                Período vigente
+                Vencimiento vigente
               </p>
               <p id="expiryDate" class="text-sm font-medium text-white">
                 --/--/----
@@ -173,12 +172,12 @@
 
       <!-- ACCIONES RÁPIDAS -->
       <div
-        class="flex flex-wrap items-center justify-between w-full mt-6 pt-5 border-t border-[#222] gap-3"
+        class="flex flex-wrap items-center justify-between w-full mt-4 pt-3 border-t border-[#222] gap-2"
       >
         <div class="flex flex-wrap gap-3">
           <button
             id="btnRenovarMembresia"
-            class="hidden bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-colors shadow-[0_0_10px_rgba(16,185,129,0.1)]"
+            class="hidden btn-primary"
           >
             <svg
               class="w-4 h-4"
@@ -195,18 +194,9 @@
             </svg>
             <span id="btnRenovarTexto">Renovar Membresía</span>
           </button>
-          <div id="opcionesRenovacion" hidden>
-            <label for="modalidadRenovacion" class="text-xs text-gray-400">Inicio de la renovación</label>
-            <select id="modalidadRenovacion" class="form-input">
-              <option value="CONTINUAR">Continuar la cobertura</option>
-              <option value="HOY">Desde hoy</option>
-              <option value="PERSONALIZADA">Fecha personalizada</option>
-            </select>
-            <input type="date" id="fechaRenovacion" class="form-input" aria-label="Fecha personalizada de renovación" hidden disabled>
-          </div>
           <button
             id="btnRegistrarPago"
-            class="bg-[#1a1a1a] hover:bg-[#222] text-white border border-[#333] px-4 py-2 rounded-lg font-medium text-sm flex items-center gap-2 transition-colors"
+             class="btn-secondary"
           >
             <svg
               class="w-4 h-4 text-gray-400"
@@ -221,7 +211,7 @@
                 d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z"
               />
             </svg>
-            Nuevo Pago
+             Registrar pago
           </button>
         </div>
         <button
@@ -247,40 +237,10 @@
     </div>
 
     <!-- KPIS PRINCIPALES -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-      <div
-        id="kpiEstado"
-        class="glass-card p-5 group flex flex-col justify-center min-h-[100px]"
-      >
-        <p
-          class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 group-hover:text-gray-400 transition-colors"
-        >
-          Estado General
-        </p>
-        <p
-          class="text-2xl font-black text-gray-300 tracking-tight tabular-nums"
-        >
-          Cargando...
-        </p>
-      </div>
-      <div
-        id="kpiMembresia"
-        class="glass-card p-5 group flex flex-col justify-center min-h-[100px]"
-      >
-        <p
-          class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 group-hover:text-gray-400 transition-colors"
-        >
-          Plan Activo
-        </p>
-        <p
-          class="text-2xl font-black text-white tracking-tight tabular-nums truncate"
-        >
-          Cargando...
-        </p>
-      </div>
+    <div class="ficha-resumen glass-card mb-4">
       <div
         id="kpiVencimiento"
-        class="glass-card p-5 group flex flex-col justify-center min-h-[100px]"
+        class="ficha-indicador"
       >
         <p
           class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 group-hover:text-gray-400 transition-colors"
@@ -296,16 +256,23 @@
       </div>
       <div
         id="kpiVisitas"
-        class="glass-card p-5 group flex flex-col justify-center min-h-[100px]"
+        class="ficha-indicador"
       >
         <p
           class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 group-hover:text-gray-400 transition-colors"
         >
-          Asistencias (Semana)
+          Visitas registradas esta semana
         </p>
         <p class="text-2xl font-black text-white tracking-tight tabular-nums">
           Cargando...
         </p>
+      </div>
+      <div class="ficha-indicador">
+        <p class="text-xs text-gray-400 font-bold">Cupo del período vigente</p>
+        <p id="cupoResumen" class="text-sm mt-1" aria-live="polite">
+          <strong id="cupoDisponible">—</strong> <span id="cupoUnidad"></span>
+        </p>
+        <p id="cupoUtilizado" class="text-xs text-gray-400"></p>
       </div>
     </div>
 
@@ -314,7 +281,7 @@
       <!-- Columna Izquierda (Membresía y Rutina) -->
       <div class="lg:col-span-2 space-y-6">
         <!-- Membresía -->
-        <section class="glass-card p-6">
+        <section class="glass-card p-4 sm:p-6">
           <h2
             class="text-base font-bold text-white tracking-tight mb-5 flex items-center gap-2"
           >
@@ -335,15 +302,32 @@
                 />
               </svg>
             </div>
-            Contrataciones
+            Membresías
           </h2>
-          <p id="proximaCobertura" class="text-sm text-gray-300 mb-2"></p>
-          <p class="text-sm text-gray-400 mb-3">Asistencias disponibles hoy: <strong id="cupoDisponible" class="text-gray-100">—</strong></p>
-          <p id="impactoRenovacion" role="status" hidden class="whitespace-pre-line mb-3 rounded-lg border border-amber-500/30 p-3 text-sm text-amber-300"></p>
-          <div
-            id="membresiaContainer"
-            class="grid grid-cols-1 md:grid-cols-2 gap-4"
-          >
+          <div id="opcionesRenovacion" class="ficha-renovacion" hidden>
+            <h3 id="tituloRenovacion" class="font-bold text-white"></h3>
+            <div class="ficha-renovacion-campos">
+              <div>
+                <label for="modalidadRenovacion" class="text-xs text-gray-400">Inicio de la renovación</label>
+                <select id="modalidadRenovacion" class="form-input">
+                  <option value="CONTINUAR">Continuar la cobertura</option>
+                  <option value="HOY">Desde hoy</option>
+                  <option value="PERSONALIZADA">Fecha personalizada</option>
+                </select>
+              </div>
+              <input type="date" id="fechaRenovacion" class="form-input" aria-label="Fecha personalizada de renovación" hidden disabled>
+            </div>
+            <p id="impactoRenovacion" role="status" hidden class="impacto-cobertura"></p>
+            <button id="btnRevisarRenovacion" type="button" class="btn-primary">Revisar pago</button>
+          </div>
+          <div id="correccionesPendientes" class="impacto-cobertura" hidden></div>
+          <div id="filtrosMembresias" class="ficha-filtros" role="group" aria-label="Filtrar membresías">
+            <button type="button" data-filtro="vigentes" aria-pressed="true">Vigente</button>
+            <button type="button" data-filtro="futuras" aria-pressed="false">Futuras</button>
+            <button type="button" data-filtro="historicas" aria-pressed="false">Historial</button>
+          </div>
+          <p id="proximaCobertura" class="text-sm text-gray-400 mt-3"></p>
+          <div id="membresiaContainer" aria-live="polite">
             <!-- Cards dinámicas -->
             <div class="py-8 col-span-full">
               <p class="text-gray-500 text-sm text-center font-medium">
@@ -351,6 +335,7 @@
               </p>
             </div>
           </div>
+          <button id="btnMasMembresias" type="button" class="btn-secondary mt-3" hidden>Ver más membresías</button>
         </section>
 
         <!-- Rutina -->
@@ -385,7 +370,7 @@
 
       <!-- Columna Derecha (Historial de Pagos) -->
       <div class="lg:col-span-1">
-        <section class="glass-card p-0 overflow-hidden h-full flex flex-col">
+        <section class="glass-card p-0 overflow-hidden flex flex-col">
           <div class="p-6 border-b border-[#222] bg-[#0a0a0a]">
             <h2
               class="text-base font-bold text-white tracking-tight flex items-center gap-2"
@@ -407,22 +392,22 @@
                   />
                 </svg>
               </div>
-              Historial
+              Historial de pagos
             </h2>
           </div>
 
           <div
             class="overflow-x-auto flex-1 max-h-[500px] overflow-y-auto subtle-scrollbar"
           >
-            <table class="w-full text-left text-sm whitespace-nowrap">
+            <table class="ficha-pagos w-full text-left text-sm whitespace-nowrap">
               <thead
                 class="bg-[#111] border-b border-[#222] sticky top-0 z-10 text-xs uppercase tracking-widest text-gray-500 font-medium"
               >
                 <tr>
-                  <th class="py-3 px-4">Fecha</th>
+                   <th class="py-3 px-4">Cobro</th>
                   <th class="py-3 px-4">Detalle</th>
                   <th class="py-3 px-4 text-right">Monto</th>
-                  <th class="py-3 px-4 text-center">x</th>
+                   <th class="py-3 px-4 text-center">Acción</th>
                 </tr>
               </thead>
               <tbody id="tablaPagosBody" class="divide-y divide-[#222]/50">

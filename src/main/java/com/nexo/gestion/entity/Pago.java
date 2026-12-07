@@ -3,6 +3,7 @@ package com.nexo.gestion.entity;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,23 @@ public class Pago {
     private String commandFingerprint;
     @Column(name = "command_actor")
     private String commandActor;
+    @Column(name = "registrado_en", updatable = false)
+    private Instant registradoEn;
+    @Column(name = "motivo_registro_tardio", updatable = false)
+    private String motivoRegistroTardio;
+    @Column(name = "referencia_cobro", updatable = false)
+    private String referenciaCobro;
+
+    public void registrarCobroTardio(LocalDate fechaCobro, Instant momento, String motivo, String referencia) {
+        fecha = fechaCobro;
+        registradoEn = momento;
+        motivoRegistroTardio = motivo;
+        referenciaCobro = referencia;
+    }
+
+    public Instant getRegistradoEn() { return registradoEn; }
+    public String getMotivoRegistroTardio() { return motivoRegistroTardio; }
+    public String getReferenciaCobro() { return referenciaCobro; }
 
     public String getCommandFingerprint() { return commandFingerprint; }
     public void setCommandFingerprint(String value) { commandFingerprint = value; }

@@ -21,22 +21,30 @@ import java.util.Objects;
 @Service
 class ContratacionService {
     private final SocioMembresiaRepository contratos;
+    private final CoberturaRetroactivaService retroactiva;
 
-    ContratacionService(SocioMembresiaRepository contratos) {
+    ContratacionService(SocioMembresiaRepository contratos, CoberturaRetroactivaService retroactiva) {
         this.contratos = contratos;
+        this.retroactiva = retroactiva;
     }
 
     record Propuesta(Membresia plan, ModalidadInicio modalidad, ImpactoCoberturaDTO impacto,
-                     List<SocioMembresia> existentes) {}
+                     List<SocioMembresia> existentes, CoberturaRetroactivaService.Atribuciones atribuciones,
+                     SocioMembresia predecesor) {}
 
     Propuesta preparar(PagoCreateDTO comando, long identidad, Membresia plan, LocalDate hoy) {
+        return preparar(comando, identidad, plan, hoy, null);
+    }
+
+    Propuesta preparar(PagoCreateDTO comando, long identidad, Membresia plan, LocalDate hoy, String actorRegistroTardio) {
         LocalDate solicitada = comando.getFechaInicioMembresia();
         ModalidadInicio modalidad = comando.getModalidadInicio();
         if (modalidad == null) modalidad = solicitada == null ? ModalidadInicio.CONTINUAR : ModalidadInicio.PERSONALIZADA;
         if ((modalidad == ModalidadInicio.PERSONALIZADA) != (solicitada != null)) {
             throw new IllegalStateException("La fecha solo corresponde a la modalidad PERSONALIZADA y es obligatoria en ella");
         }
-        if (solicitada != null && solicitada.isBefore(hoy)) {
+        boolean inicioRetroactivo = solicitada != null && solicitada.isBefore(hoy);
+        if (inicioRetroactivo && actorRegistroTardio == null) {
             throw new IllegalStateException("No se admiten contrataciones retroactivas");
         }
         if (plan.getDuracionDias() == null || plan.getDuracionDias() <= 0) {
@@ -44,6 +52,21 @@ class ContratacionService {
         }
         var historial = contratos.findBySocioDniOrderByFechaInicioAsc(comando.getDniSocio()).stream()
                 .sorted(Comparator.comparing(SocioMembresia::getIdSm)).toList();
+        if (inicioRetroactivo) {
+            var fin = CoberturaTemporal.fin(solicitada, plan.getDuracionDias());
+            var periodo = new CoberturaTemporal.Periodo(solicitada, fin);
+            retroactiva.verificarHueco(historial, null, periodo);
+            var condiciones = CondicionesAsistencia.delPlanNuevo(plan)
+                    .orElseThrow(() -> new IllegalStateException("El plan no tiene cupo verificable"));
+            var atribuciones = retroactiva.prepararAsistencias(comando.getDniSocio(), null, periodo, condiciones.cupoTotal());
+            String token = FinancialCommandIdentity.impacto("alta-retroactiva", identidad, actorRegistroTardio,
+                    FinancialCommandIdentity.pagoTardio(comando, false), hoy, solicitada, fin,
+                    plan.getNombre(), plan.getPrecioSugerido(), plan.getTipoMembresia(),
+                    condiciones.cupoSemanal(), atribuciones.huella());
+            var vista = new ImpactoCoberturaDTO(solicitada, fin, List.of(), token, plan.getNombre(), null,
+                    atribuciones.pendientes().size());
+            return new Propuesta(plan, modalidad, vista, historial, atribuciones, null);
+        }
         var periodos = historial.stream()
                 .filter(SocioMembresia::isActivo)
                 .filter(p -> p.getFechaHasta() == null || !p.getFechaHasta().isBefore(hoy))
@@ -61,8 +84,14 @@ class ContratacionService {
                 throw new IllegalStateException("Existen coberturas superpuestas que requieren revisión");
             }
         }
-        var resumen = CoberturaTemporal.resumir(hoy, periodos.stream()
-                .map(p -> new CoberturaTemporal.Periodo(p.getFechaInicio(), p.getFechaHasta())).toList());
+        var origenes = new java.util.IdentityHashMap<CoberturaTemporal.Periodo, SocioMembresia>();
+        var rangos = periodos.stream().map(p -> {
+            var rango = new CoberturaTemporal.Periodo(p.getFechaInicio(), p.getFechaHasta());
+            origenes.put(rango, p);
+            return rango;
+        }).toList();
+        var resumen = CoberturaTemporal.resumir(hoy, rangos);
+        var predecesor = modalidad == ModalidadInicio.CONTINUAR ? origenes.get(resumen.origenFinContinuo()) : null;
         LocalDate inicio = switch (modalidad) {
             case HOY -> hoy;
             case PERSONALIZADA -> solicitada;
@@ -77,8 +106,12 @@ class ContratacionService {
             huella.addAll(java.util.Arrays.asList(periodo.getIdSm(), periodo.getFechaInicio(),
                     periodo.getFechaHasta(), periodo.isActivo(), periodo.getModalidadInicio(), periodo.getVersion()));
         }
+        if (actorRegistroTardio != null) {
+            huella.add(actorRegistroTardio);
+            huella.add(FinancialCommandIdentity.pagoTardio(comando, false));
+        }
         String token = FinancialCommandIdentity.impacto(huella.toArray());
-        return new Propuesta(plan, modalidad, new ImpactoCoberturaDTO(inicio, fin, cambios, token), periodos);
+        return new Propuesta(plan, modalidad, new ImpactoCoberturaDTO(inicio, fin, cambios, token, plan.getNombre(), null), periodos, null, predecesor);
     }
 
     private List<ImpactoCoberturaDTO.Cambio> calcularCambios(LocalDate hoy, LocalDate inicio,
@@ -94,7 +127,7 @@ class ContratacionService {
                 cambios.add(new ImpactoCoberturaDTO.Cambio(periodo.getIdSm(), "REEMPLAZO",
                         anteriorInicio, anteriorFin, anteriorInicio,
                         quedaCobertura ? inicio.minusDays(1) : anteriorFin, quedaCobertura,
-                        ChronoUnit.DAYS.between(inicio, anteriorFin) + 1));
+                        ChronoUnit.DAYS.between(inicio, anteriorFin) + 1, periodo.nombrePlan()));
             } else {
                 if (periodo.getModalidadInicio() == ModalidadInicio.PERSONALIZADA) {
                     throw new IllegalStateException("La operación desplazaría un período con fecha expresamente acordada");
@@ -102,7 +135,7 @@ class ContratacionService {
                 int dias = Math.toIntExact(ChronoUnit.DAYS.between(anteriorInicio, anteriorFin) + 1);
                 LocalDate nuevoFin = CoberturaTemporal.fin(siguiente, dias);
                 cambios.add(new ImpactoCoberturaDTO.Cambio(periodo.getIdSm(), "REPROGRAMACION",
-                        anteriorInicio, anteriorFin, siguiente, nuevoFin, true, 0));
+                        anteriorInicio, anteriorFin, siguiente, nuevoFin, true, 0, periodo.nombrePlan()));
                 siguiente = nuevoFin.plusDays(1);
             }
         }
@@ -125,9 +158,12 @@ class ContratacionService {
         return rangos;
     }
 
-    void confirmar(Propuesta propuesta, String token) {
-        var impacto = propuesta.impacto();
-        if (token == null && impacto.cambios().isEmpty()) return;
+    void confirmar(ImpactoCoberturaDTO impacto, String token) {
+        confirmar(impacto, token, false);
+    }
+
+    void confirmar(ImpactoCoberturaDTO impacto, String token, boolean obligatoria) {
+        if (token == null && impacto.cambios().isEmpty() && !obligatoria) return;
         if (!Objects.equals(token, impacto.token())) {
             throw new ConfirmacionCoberturaException(token == null ? "Confirme el impacto sobre la cobertura"
                     : "La vista previa quedó obsoleta; revise el nuevo impacto", impacto);
@@ -135,6 +171,19 @@ class ContratacionService {
     }
 
     SocioMembresia aplicar(Propuesta propuesta, Socio socio, Integer pago) {
+        return aplicar(propuesta, socio, pago, null);
+    }
+
+    SocioMembresia aplicar(Propuesta propuesta, Socio socio, Integer pago, java.math.BigDecimal precioAcreditado) {
+        var afectados = propuesta.impacto().cambios().stream().map(ImpactoCoberturaDTO.Cambio::idContrato)
+                .collect(java.util.stream.Collectors.toSet());
+        for (var periodo : propuesta.existentes()) {
+            if (periodo.isActivo() && periodo.getPredecesor() != null
+                    && afectados.contains(periodo.getPredecesor().getIdSm())
+                    && !afectados.contains(periodo.getIdSm())) {
+                throw new IllegalStateException("La operación dejaría una renovación dependiente sin reconstruir");
+            }
+        }
         for (var cambio : propuesta.impacto().cambios()) {
             var periodo = propuesta.existentes().stream().filter(p -> p.getIdSm().equals(cambio.idContrato()))
                     .findFirst().orElseThrow();
@@ -144,7 +193,22 @@ class ContratacionService {
             periodo.setFechaHasta(cambio.nuevoFin());
             periodo.setActivo(cambio.activo());
         }
-        return contratos.save(new SocioMembresia(socio, propuesta.plan(), propuesta.impacto().inicio(),
-                propuesta.impacto().fin(), propuesta.modalidad()));
+        var contrato = new SocioMembresia(socio, propuesta.plan(), propuesta.impacto().inicio(),
+                propuesta.impacto().fin(), propuesta.modalidad());
+        contrato.establecerPredecesor(propuesta.predecesor());
+        if (precioAcreditado != null) contrato.setPrecio(precioAcreditado);
+        contrato = contratos.save(contrato);
+        SocioMembresia anterior = contrato;
+        for (var cambio : propuesta.impacto().cambios()) {
+            if (!"REPROGRAMACION".equals(cambio.operacion())) continue;
+            var periodo = propuesta.existentes().stream().filter(p -> p.getIdSm().equals(cambio.idContrato()))
+                    .findFirst().orElseThrow();
+            var previo = periodo.getPredecesor();
+            contratos.registrarDependencia(periodo.getIdSm(), pago, periodo.isDependenciaConocida(),
+                    previo == null ? null : previo.getIdSm(), true, anterior.getIdSm());
+            periodo.establecerPredecesor(anterior);
+            anterior = periodo;
+        }
+        return contrato;
     }
 }

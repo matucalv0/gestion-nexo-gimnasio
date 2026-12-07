@@ -3,6 +3,7 @@ package com.nexo.gestion.entity;
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 @Entity
 public class Asistencia {
@@ -21,6 +22,7 @@ public class Asistencia {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_sm")
     private SocioMembresia contrato;
+    private boolean reservaCorreccion;
 
     public Asistencia(){}
 
@@ -47,8 +49,17 @@ public class Asistencia {
     }
 
     public void atribuir(SocioMembresia contrato) {
+        if (contrato == null || !Objects.equals(this.contrato, contrato)) reservaCorreccion = false;
         this.contrato = contrato;
         this.estadoAsistencia = contrato == null ? EstadoAsistencia.PENDIENTE : EstadoAsistencia.VALIDA;
+    }
+
+    public boolean tieneReservaCorreccion() {
+        return reservaCorreccion && estadoAsistencia == EstadoAsistencia.VALIDA && contrato != null;
+    }
+
+    public void reservarPorCorreccion() {
+        if (estadoAsistencia == EstadoAsistencia.VALIDA && contrato != null) reservaCorreccion = true;
     }
 
     public AsistenciaSocioId getIdAsistencia() {

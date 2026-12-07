@@ -1,5 +1,6 @@
 import { formatDate } from "./date-utils.js";
 import { createFinancialIntent, completeFinancialIntent, offerPendingFinancialIntents, pendingFinancialIntents } from "./financial-intent.js";
+import { confirmarAccion } from "../ui/confirmacion.js";
 
 export function modalidadPredeterminada(socio) {
   return socio?.tieneMembresiaVigente === false ? "HOY" : "CONTINUAR";
@@ -13,23 +14,76 @@ export function ajustarFechaPersonalizada(modalidad, input) {
 
 export function textoImpacto(impacto, esReversion = false) {
   if (!impacto) return "";
-  const encabezado = `${esReversion ? "Cobertura asociada al pago" : "Nueva cobertura"}: ${formatDate(impacto.inicio)} al ${formatDate(impacto.fin)}.`;
+  if (!impacto.inicio && impacto.monto != null) return `Cotización de productos: ${formatImporte(impacto.monto)}.`;
+  const encabezado = `${esReversion ? "Cobertura asociada al pago" : "Nueva cobertura"}${impacto.plan ? ` · ${impacto.plan}` : ""}: ${formatDate(impacto.inicio)} al ${formatDate(impacto.fin)}.`;
   const cambios = (impacto.cambios ?? []).map((cambio) => {
     const anterior = `${formatDate(cambio.inicioAnterior)} al ${formatDate(cambio.finAnterior)}`;
     const nuevo = `${formatDate(cambio.nuevoInicio)} al ${formatDate(cambio.nuevoFin)}`;
     if (cambio.operacion === "REEMPLAZO") {
       const fin = cambio.activo ? `quedará hasta el ${formatDate(cambio.nuevoFin)}` : "quedará sin cobertura";
-      return `• Período ${anterior}: ${fin}. Se pierden ${cambio.diasPerdidos} día(s); no se trasladan.`;
+      return `• ${cambio.plan || "Membresía vigente"} (${anterior}): ${fin}. Se pierden ${cambio.diasPerdidos} ${cambio.diasPerdidos === 1 ? "día" : "días"}; no se trasladan.`;
     }
-    return `• Período ${anterior} → ${nuevo}.`;
+    return `• ${cambio.plan || "Membresía futura"}: ${anterior} → ${nuevo}.`;
   });
-  return [encabezado, ...cambios].join("\n");
+  const pendientes = impacto.pendientesAtribuibles == null ? []
+    : [`Asistencias pendientes que se podrán validar: ${impacto.pendientesAtribuibles}.`];
+  return [encabezado, ...cambios, ...pendientes].join("\n");
 }
 
-function mostrarImpacto(panel, texto) {
+function mostrarImpacto(panel, texto, advertencia = false) {
   if (!panel) return;
   panel.textContent = texto;
   panel.hidden = !texto;
+  panel.dataset.estado = advertencia ? "advertencia" : "";
+}
+
+export function crearVistaPreviaCobertura(panel, transport, alCotizar) {
+  let solicitud;
+  return {
+    actualizar(comando, { renovar = false } = {}) {
+      const cuerpo = comando ? comandoSinConfirmacion(comando) : null;
+      if (!cuerpo) {
+        solicitud = null;
+        mostrarImpacto(panel, "");
+        return;
+      }
+      if (!renovar && solicitud?.cuerpo === cuerpo) return solicitud.resultado;
+      const actual = { cuerpo };
+      solicitud = actual;
+      mostrarImpacto(panel, "Consultando impacto sobre la cobertura…");
+      actual.resultado = (async () => {
+        let impacto;
+        let error;
+        try {
+          const respuesta = await transport("/pagos/vista-previa-cobertura", { method: "POST", body: cuerpo });
+          impacto = await respuesta.json();
+          if (!respuesta.ok || !impacto?.token) error = impacto?.message || "No se pudo consultar la cobertura.";
+        } catch {
+          error = "No se pudo consultar la cobertura. Volvé a intentar.";
+        }
+        if (solicitud !== actual || !panel.isConnected) return null;
+        if (error) {
+          solicitud = null;
+          mostrarImpacto(panel, error, true);
+          return null;
+        }
+        mostrarImpacto(panel, textoImpacto(impacto), impacto.cambios?.some(c => c.diasPerdidos > 0));
+        alCotizar?.(impacto);
+        return impacto;
+      })();
+      return actual.resultado;
+    },
+    vigente(comando) {
+      return panel.isConnected && solicitud?.cuerpo === comandoSinConfirmacion(comando);
+    },
+    invalidar() {
+      solicitud = null;
+    },
+    reflejarCambio(impacto) {
+      solicitud = null;
+      alCotizar?.(impacto);
+    },
+  };
 }
 
 export function textoReversion(detalles) {
@@ -54,20 +108,26 @@ export function textoParaAlerta(texto) {
     ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[caracter]);
 }
 
-async function descartarConfirmacionObsoleta(slot, key, response, panel, alertas) {
-  if (response.status !== 409) return false;
+async function descartarConfirmacionObsoleta(slot, key, response, panel, alertas, puedeMostrar = () => true) {
+  if (response.status !== 409) return null;
   const error = await response.clone().json().catch(() => null);
   // Solo esta respuesta garantiza que el comando se rechazó antes de registrar el pago.
-  if (!error?.impacto?.token) return false;
+  if (!error?.impacto?.token) return null;
   completeFinancialIntent(slot, key);
-  mostrarImpacto(panel, `La cobertura cambió. Revisá el nuevo impacto y volvé a confirmar.\n${textoImpacto(error.impacto)}`);
-  alertas.warning("La cobertura cambió. Revisá el impacto actualizado antes de confirmar.");
-  return true;
+  if (puedeMostrar()) {
+    mostrarImpacto(panel, `El impacto del pago cambió. Revisá la nueva vista previa y volvé a confirmar.\n${textoImpacto(error.impacto)}`, true);
+  }
+  alertas.warning("El pago cambió. Revisá la vista previa actualizada antes de confirmar.");
+  return error.impacto;
 }
 
 export function recuperarPagosPendientes(slot, transport, alertas, panel) {
+  const vigente = () => panel?.isConnected;
   return offerPendingFinancialIntents(slot, "/pagos", transport, alertas,
-    (response, key) => descartarConfirmacionObsoleta(slot, key, response, panel, alertas));
+    (response, key) => descartarConfirmacionObsoleta(slot, key, response, panel, alertas),
+    mensaje => vigente() && confirmarAccion({
+      titulo: "Pago pendiente de verificar", contenido: mensaje, accion: "Reintentar pago",
+    }));
 }
 
 function comandoSinConfirmacion(comando) {
@@ -100,7 +160,7 @@ function elegirIntencionPendiente() {
   });
 }
 
-export async function registrarPagoConCobertura({ slot, comando, transport, alertas, panel }) {
+export async function registrarPagoConCobertura({ slot, comando, transport, alertas, panel, vistaPrevia, medio }) {
   // Consultar pendientes antes de una vista previa: la primera solicitud pudo haber
   // cambiado la cobertura al confirmar. Reintentar no debe recalcular ese comando.
   const pendientes = pendingFinancialIntents(slot);
@@ -115,22 +175,38 @@ export async function registrarPagoConCobertura({ slot, comando, transport, aler
     key = anterior.key;
     payload = JSON.parse(anterior.command);
   } else {
-    if (!anterior && pendientes.length &&
-        !window.confirm("Hay otras operaciones pendientes. ¿Registrar un pago nuevo sin borrar las pendientes?")) return null;
-    if (comando.detalles.some(d => d.idMembresia != null)) {
-      const respuesta = await transport("/pagos/vista-previa-cobertura", {
-        method: "POST", body: JSON.stringify(comando),
-      });
-      const impacto = await respuesta.json().catch(() => null);
-      if (!respuesta.ok || !impacto?.token) {
-        alertas.error(textoParaAlerta(impacto?.message || "No se pudo calcular la nueva cobertura."));
-        return null;
-      }
-      const resumen = textoImpacto(impacto);
-      mostrarImpacto(panel, resumen);
-      if (!window.confirm(`${resumen}\n\n¿Confirmás este pago y sus efectos sobre la cobertura?`)) return null;
-      payload = { ...comando, confirmacionImpacto: impacto.token };
+    const impacto = await vistaPrevia.actualizar(comando, { renovar: Boolean(anterior) });
+    if (!panel.isConnected || impacto?.monto == null) return null;
+    const contenido = document.createElement("div");
+    const importe = document.createElement("strong");
+    importe.textContent = `Importe: ${formatImporte(impacto.monto)}${medio ? ` · ${medio}` : ""}`;
+    contenido.append(importe);
+    if (comando.fechaCobro) {
+      const auditoria = document.createElement("p");
+      auditoria.className = "impacto-cobertura";
+      const neto = comando.detalles.find(d => d.idMembresia != null).precioUnitario;
+      const referencia = impacto.precioCatalogoMembresia;
+      auditoria.textContent = [`Fecha efectiva del cobro: ${formatDate(comando.fechaCobro)}`,
+        "Se guardará el momento real de registro.", `Motivo: ${comando.motivoRegistroTardio}`,
+        comando.referenciaCobro ? `Referencia: ${comando.referenciaCobro}` : "",
+        referencia != null && referencia !== neto
+          ? `Membresía abonada: ${formatImporte(neto)} · Precio actual de referencia: ${formatImporte(referencia)}` : "",
+      ].filter(Boolean).join("\n");
+      contenido.append(auditoria);
     }
+    if (!anterior && pendientes.length) {
+      const nota = document.createElement("p");
+      nota.textContent = "Hay otros pagos pendientes de verificar. Este pago será una operación independiente.";
+      contenido.append(nota);
+    }
+    const resumen = document.createElement("p");
+    resumen.className = "impacto-cobertura";
+    mostrarImpacto(resumen, textoImpacto(impacto),
+      impacto?.cambios?.some(c => c.diasPerdidos > 0));
+    contenido.append(resumen);
+    if (!await confirmarAccion({ titulo: "Revisá el pago antes de registrarlo", contenido, accion: "Confirmar pago", accionId: "pago" })) return null;
+    if (!panel.isConnected || !vistaPrevia.vigente(comando)) return null;
+    payload = { ...comando, confirmacionImpacto: impacto.token };
     key = createFinancialIntent(slot, payload);
   }
 
@@ -139,7 +215,12 @@ export async function registrarPagoConCobertura({ slot, comando, transport, aler
       method: "POST", body: JSON.stringify({ ...payload, idempotencyKey: key }),
     });
     if (!respuesta.ok) {
-      if (await descartarConfirmacionObsoleta(slot, key, respuesta, panel, alertas)) return null;
+      const vigente = () => vistaPrevia.vigente(comando);
+      const cambio = await descartarConfirmacionObsoleta(slot, key, respuesta, panel, alertas, vigente);
+      if (cambio) {
+        if (vigente()) vistaPrevia.reflejarCambio(cambio);
+        return null;
+      }
       const error = await respuesta.json().catch(() => null);
       alertas.error(textoParaAlerta(error?.message || "No se pudo resolver el pago. Se conserva para reintentar."));
       return null;
@@ -153,4 +234,8 @@ export async function registrarPagoConCobertura({ slot, comando, transport, aler
     alertas.error("El resultado del pago es incierto. Se conserva para reintentar el mismo pago.");
     return null;
   }
+}
+
+export function formatImporte(monto) {
+  return new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(monto);
 }

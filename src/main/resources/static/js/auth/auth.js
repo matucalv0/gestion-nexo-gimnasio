@@ -84,7 +84,11 @@ export function getCurrentUser() {
         return null;
       }
     }
-    return JSON.parse(userStr);
+    const usuario = JSON.parse(userStr);
+    // El login devuelve la representación de la autoridad del JWT. Aceptar también
+    // sesiones ya guardadas en ese formato al mostrar las acciones por rol.
+    const autoridad = /^\[\{authority=ROLE_(ADMIN|EMPLEADO|SOCIO)\}\]$/.exec(usuario?.rol);
+    return autoridad ? { ...usuario, rol: autoridad[1] } : usuario;
   } catch (e) {
     return null;
   }

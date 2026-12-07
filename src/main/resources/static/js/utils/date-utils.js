@@ -6,6 +6,14 @@
 
 const LOCALE = 'es-AR';
 
+export function fechaComercialISO(ahora = new Date()) {
+  const partes = new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(ahora);
+  return ["year", "month", "day"].map(tipo => partes.find(p => p.type === tipo).value).join("-");
+}
+
 /**
  * Parsea una fecha del backend de forma segura.
  * Si es solo fecha (YYYY-MM-DD), la interpreta como fecha local.

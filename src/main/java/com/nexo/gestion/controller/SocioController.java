@@ -123,8 +123,7 @@ public class SocioController {
     @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")
     @GetMapping("/{dni}/asistencias-disponibles")
     public ResponseEntity<AsistenciasDisponiblesDTO> asistenciasDisponibles(@PathVariable String dni) {
-        return ResponseEntity.ok(new AsistenciasDisponiblesDTO(
-                socioService.asistenciasDisponibles(dni)));
+        return ResponseEntity.ok(socioService.resumenAsistenciasDisponibles(dni));
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")

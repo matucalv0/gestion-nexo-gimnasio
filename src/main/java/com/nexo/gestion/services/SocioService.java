@@ -200,7 +200,8 @@ public class SocioService {
                 detallePago.getCantidad(),
                 detallePago.getPrecioUnitario(),
                 idProducto,
-                idMembresia);
+                idMembresia,
+                detallePago.getSocioMembresia() == null ? null : detallePago.getSocioMembresia().getIdSm());
     }
 
     private PagoDTO convertirAPagoDTO(Pago pago) {
@@ -226,7 +227,8 @@ public class SocioService {
                 pago.getMonto(),
                 detalleDTO,
                 dniSocio,
-                nombreSocio);
+                nombreSocio,
+                pago.getRegistradoEn());
     }
 
     @Transactional
@@ -348,7 +350,7 @@ public class SocioService {
                 List.of(new DetallePagoCreateDTO(1, null, null, null, idMembresia)));
         var propuesta = contrataciones.preparar(comando, identidad, membresia, hoy);
         // La asignación directa no dispone de confirmación ni de pago para auditar cambios de terceros.
-        contrataciones.confirmar(propuesta, null);
+        contrataciones.confirmar(propuesta.impacto(), null);
         var guardada = contrataciones.aplicar(propuesta, socio, null);
         atribucion.reevaluar(dni, contrataciones.rangosAfectados(propuesta));
         socio.setActivo(socioMembresiaRepository.estaActivoEnFecha(dni, hoy));
@@ -447,6 +449,10 @@ public class SocioService {
     }
 
     public int asistenciasDisponibles(String dni) {
+        return resumenAsistenciasDisponibles(dni).disponibles();
+    }
+
+    public AsistenciasDisponiblesDTO resumenAsistenciasDisponibles(String dni) {
         if (!socioRepository.existsById(dni)) throw new ObjetoNoEncontradoException(dni);
         LocalDate hoy = CoberturaTemporal.hoy();
         var actuales = socioMembresiaRepository.findBySocioDniInAndActivoTrueOrderByFechaInicioAscIdSmAsc(List.of(dni))
@@ -454,15 +460,18 @@ public class SocioService {
         if (actuales.isEmpty()) throw new MembresiaVencidaException();
         var consumo = atribucion.consumoEfectivo(dni, hoy);
         long disponibles = 0;
+        long utilizadas = 0;
         for (var contrato : actuales) {
             long cupo = AtribucionAsistenciaService.cupo(contrato);
-            if (cupo == Long.MAX_VALUE) return Integer.MAX_VALUE;
-            if (cupo > 0) {
-                long consumidas = consumo.getOrDefault(contrato.getIdSm(), 0L);
+            long consumidas = consumo.getOrDefault(contrato.getIdSm(), 0L);
+            utilizadas += consumidas;
+            if (cupo == Long.MAX_VALUE) {
+                disponibles = Integer.MAX_VALUE;
+            } else if (cupo > 0) {
                 disponibles = Math.min(Integer.MAX_VALUE, disponibles + Math.max(cupo - consumidas, 0));
             }
         }
-        return (int) disponibles;
+        return new AsistenciasDisponiblesDTO((int) disponibles, utilizadas);
     }
 
     public MembresiaVigenteDTO membresiaVigenteSocio(String dni) {

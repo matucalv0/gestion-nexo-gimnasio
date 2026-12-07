@@ -44,7 +44,7 @@ public final class CoberturaTemporal {
     }
 
     public record Resumen(long diasPeriodoActual, long diasContinuos,
-                          LocalDate finContinuo, LocalDate proximoInicio) {}
+                          LocalDate finContinuo, LocalDate proximoInicio, Periodo origenFinContinuo) {}
 
     public static LocalDate fin(LocalDate inicio, int duracionDias) {
         Objects.requireNonNull(inicio, "inicio");
@@ -63,17 +63,21 @@ public final class CoberturaTemporal {
         List<Periodo> actuales = ordenados.stream()
                 .filter(p -> !p.inicio().isAfter(hoy) && !p.fin().isBefore(hoy)).toList();
         if (actuales.isEmpty()) {
-            return new Resumen(0, 0, null, proximo);
+            return new Resumen(0, 0, null, proximo, null);
         }
         // En lecturas heredadas, mostrar el período que vence más tarde.
-        LocalDate finActual = actuales.stream().map(Periodo::fin).max(LocalDate::compareTo).orElseThrow();
+        Periodo origen = actuales.stream().max(Comparator.comparing(Periodo::fin)).orElseThrow();
+        LocalDate finActual = origen.fin();
         LocalDate finContinuo = finActual;
         for (Periodo periodo : ordenados) {
             if (periodo.fin().isBefore(hoy)) continue;
             if (periodo.inicio().isAfter(finContinuo.plusDays(1))) break;
-            if (periodo.fin().isAfter(finContinuo)) finContinuo = periodo.fin();
+            if (periodo.fin().isAfter(finContinuo)) {
+                finContinuo = periodo.fin();
+                origen = periodo;
+            }
         }
         return new Resumen(ChronoUnit.DAYS.between(hoy, finActual) + 1,
-                ChronoUnit.DAYS.between(hoy, finContinuo) + 1, finContinuo, proximo);
+                ChronoUnit.DAYS.between(hoy, finContinuo) + 1, finContinuo, proximo, origen);
     }
 }

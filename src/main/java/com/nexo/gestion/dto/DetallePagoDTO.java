@@ -8,6 +8,11 @@ public record DetallePagoDTO(
         Integer cantidad,
         BigDecimal precioUnitario,
         Integer idProducto,
-        Integer idMembresia
+        Integer idMembresia,
+        Integer idSm
 ) {
+    public DetallePagoDTO(String tipo, String nombre, Integer cantidad, BigDecimal precioUnitario,
+                          Integer idProducto, Integer idMembresia) {
+        this(tipo, nombre, cantidad, precioUnitario, idProducto, idMembresia, null);
+    }
 }

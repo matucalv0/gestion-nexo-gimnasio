@@ -7,6 +7,7 @@ import com.nexo.gestion.dto.PagoCreateDTO;
 import com.nexo.gestion.entity.EstadoPago;
 import com.nexo.gestion.entity.Rol;
 import com.nexo.gestion.entity.Usuario;
+import com.nexo.gestion.exceptions.ConfirmacionCoberturaException;
 import com.nexo.gestion.repository.UsuarioRepository;
 import com.nexo.gestion.security.JwtService;
 import com.nexo.gestion.services.PagoService;
@@ -19,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -41,7 +43,7 @@ class MembresiasFrontendTest {
         try (var sandbox = PostgresSandbox.start()) {
             sandbox.initializeMarker();
             var ds = sandbox.dataSource();
-            assertEquals(13, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
+            assertEquals(14, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load().migrate().migrationsExecuted);
             LocalDate hoy = CoberturaTemporal.hoy();
             sembrar(ds, hoy);
@@ -58,10 +60,26 @@ class MembresiasFrontendTest {
                 var principal = context.getBean(UserDetailsService.class).loadUserByUsername("review-n14");
                 var jwt = context.getBean(JwtService.class).generarToken(principal);
                 var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
-                navegador(mvc, jwt, pagos, Map.of("hoy", hoy.toString(), "fechaC", hoy.plusDays(5).toString(),
-                        "duplicado", duplicado));
+                navegador(mvc, jwt, pagos, ds, hoy, Map.of("hoy", hoy.toString(), "fechaC", hoy.plusDays(5).toString(),
+                        "duplicado", duplicado, "retro", true));
                 verificar(ds, hoy, duplicado, legitimo);
+                verificarCorreccionRecuperadaYVentaCotizada(ds);
+                importeObsoletoNoRegistraElPago(ds, pagos);
             }
+        }
+    }
+
+    private static void verificarCorreccionRecuperadaYVentaCotizada(DataSource ds) throws Exception {
+        try (var c = ds.getConnection(); var s = c.createStatement(); var r = s.executeQuery("""
+                SELECT (SELECT count(*) FROM cambio_cobertura WHERE id_sm=9703 AND operacion='CORRECCION_RETRO'),
+                       (SELECT count(*) FROM pago p JOIN detalle_pago d USING(id_pago)
+                          WHERE d.id_producto=9701 AND p.monto=1100 AND p.estado='PAGADO'),
+                       (SELECT stock FROM producto WHERE id_producto=9701)
+                """)) {
+            assertTrue(r.next());
+            assertEquals(1, r.getInt(1));
+            assertEquals(1, r.getInt(2));
+            assertEquals(8, r.getInt(3));
         }
     }
 
@@ -82,7 +100,7 @@ class MembresiasFrontendTest {
                     VALUES (9301,'Plan experimental',30,200,true,'FUNCIONAL',2),
                            (9302,'Plan de un día',1,200,true,'FUNCIONAL',NULL)
                     """);
-            for (String dni : List.of(A, B, C, D, E)) {
+            for (String dni : List.of(A, B, C, D, E, "93000006")) {
                 s.executeUpdate("INSERT INTO socio(dni,nombre,telefono,email,fecha_nacimiento,activo) VALUES ('"
                         + dni + "','Socio de prueba','" + dni + "','" + dni + "@example.invalid','2000-01-01',false)");
             }
@@ -101,6 +119,37 @@ class MembresiasFrontendTest {
             s.executeUpdate("""
                     INSERT INTO detalle_pago(id_pago,numero,id_sm,cantidad,precio_unitario) VALUES (9390,1,9390,1,200)
                     """);
+            try (var q = c.prepareStatement("""
+                    INSERT INTO socio_membresia(id_sm,dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES (9391,'93000005',9301,?,?,200,true)
+                    """)) {
+                q.setObject(1, hoy.plusDays(35));
+                q.setObject(2, hoy.plusDays(64));
+                q.executeUpdate();
+            }
+            s.executeUpdate("""
+                    INSERT INTO pago(id_pago,estado,dni_socio,dni_empleado,id_mediopago,monto)
+                    VALUES (9391,'PAGADO','93000005','93999999',9301,200);
+                    INSERT INTO detalle_pago(id_pago,numero,id_sm,cantidad,precio_unitario) VALUES (9391,1,9391,1,200)
+                    """);
+            try (var q = c.prepareStatement("""
+                    INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    SELECT '93000001',9301,CAST(? AS date)-n*30-30,CAST(? AS date)-n*30-1,200,true
+                    FROM generate_series(1, 9) n
+                    """)) {
+                q.setObject(1, hoy);
+                q.setObject(2, hoy);
+                q.executeUpdate();
+            }
+            try (var q = c.prepareStatement("""
+                    INSERT INTO asistencia(dni,fecha_hora,estado_asistencia) VALUES
+                    ('93000006', (CAST(? AS date) + TIME '02:59') AT TIME ZONE 'UTC', 'PENDIENTE'),
+                    ('93000006', (CAST(? AS date) + TIME '03:01') AT TIME ZONE 'UTC', 'VALIDA')
+                    """)) {
+                q.setObject(1, hoy);
+                q.setObject(2, hoy);
+                q.executeUpdate();
+            }
             try (var q = c.prepareStatement("""
                     INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
                     VALUES ('93000004',9302,?,?,200,true)
@@ -132,7 +181,33 @@ class MembresiasFrontendTest {
                 List.of(new DetallePagoCreateDTO(1, null, null, null, 9301)))).idPago();
     }
 
-    private static void navegador(MockMvc mvc, String jwt, PagoService pagos, Map<String, ?> fixture) throws Exception {
+    private static void importeObsoletoNoRegistraElPago(DataSource ds, PagoService pagos) throws Exception {
+        var mixto = new PagoCreateDTO(EstadoPago.PAGADO, "93000006", 9301, "93999999",
+                List.of(new DetallePagoCreateDTO(1, null, 9301, null, null),
+                        new DetallePagoCreateDTO(1, null, null, null, 9301)));
+        var previo = pagos.previsualizarCobertura(mixto);
+        assertEquals(0, new BigDecimal("210").compareTo(previo.monto()));
+        try (var c = ds.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE producto SET precio_sugerido = 11 WHERE id_producto = 9301");
+        }
+        mixto.setConfirmacionImpacto(previo.token());
+        var cambio = assertThrows(ConfirmacionCoberturaException.class, () -> pagos.crearPago(mixto)).impacto();
+        assertEquals(0, new BigDecimal("211").compareTo(cambio.monto()));
+        assertEquals(previo.inicio(), cambio.inicio());
+        assertEquals(previo.fin(), cambio.fin());
+        try (var c = ds.getConnection(); var s = c.createStatement();
+             var r = s.executeQuery("""
+                     SELECT (SELECT count(*) FROM pago WHERE dni_socio = '93000006'),
+                            (SELECT stock FROM producto WHERE id_producto = 9301)
+                     """)) {
+            assertTrue(r.next());
+            assertEquals(0, r.getInt(1));
+            assertEquals(6, r.getInt(2));
+        }
+    }
+
+    private static void navegador(MockMvc mvc, String jwt, PagoService pagos, DataSource ds, LocalDate hoy,
+                                   Map<String, ?> fixture) throws Exception {
         var mapper = new ObjectMapper();
         String argumentos = java.util.Base64.getUrlEncoder().encodeToString(mapper.writeValueAsBytes(fixture));
         var process = new ProcessBuilder("node", "src/test/js/membresias-browser.mjs", argumentos)
@@ -146,12 +221,22 @@ class MembresiasFrontendTest {
                     return;
                 }
                 Map<String, ?> respuesta;
-                if (call.has("competidor")) {
+                if (call.has("sembrarRetro")) {
+                    FixturesRetroactivos.sembrar(ds, hoy);
+                    respuesta = Map.of("status", 200, "body", "");
+                } else if (call.has("precioProductosF5")) {
+                    int precio = call.get("precioProductosF5").asInt();
+                    assertTrue(precio == 1100 || precio == 1200);
+                    FixturesRetroactivos.sql(ds, "UPDATE producto SET precio_sugerido=" + precio + " WHERE id_producto=9701");
+                    respuesta = Map.of("status", 200, "body", "");
+                } else if (call.has("competidor")) {
                     alta(pagos, C);
                     respuesta = Map.of("status", 200, "body", "");
                 } else if (call.has("ventaStock")) {
-                    pagos.crearPago(new PagoCreateDTO(EstadoPago.PAGADO, null, 9301, "93999999",
-                            List.of(new DetallePagoCreateDTO(1, null, 9301, null, null))));
+                    var venta = new PagoCreateDTO(EstadoPago.PAGADO, null, 9301, "93999999",
+                            List.of(new DetallePagoCreateDTO(1, null, 9301, null, null)));
+                    venta.setConfirmacionImpacto(pagos.previsualizarCobertura(venta).token());
+                    pagos.crearPago(venta);
                     respuesta = Map.of("status", 200, "body", "");
                 } else {
                     String method = call.get("method").asText();
@@ -163,10 +248,12 @@ class MembresiasFrontendTest {
                         case "GET" -> path.matches("/(membresias|productos|empleados|mediosdepago|descuentos/activos|dashboard|asistencias|socios|actuator/health)")
                                 || path.equals("/productos/9301")
                                 || path.matches("/(finanzas|asistencias/estadisticas|pagos/\\d+)(/[a-z-]+)*")
-                                || path.matches("/socios/(9300000[12345](/[a-z-]+)?|inactivos|search)")
-                                || path.matches("/socios/9300000[12345]/membresias/\\d+/reprogramacion/vista-previa");
+                                 || path.matches("/socios/(9300000[123456](/[a-z-]+)?|9700000[123](/[a-z-]+)?|inactivos|search)")
+                                 || path.matches("/socios/9300000[12345]/membresias/\\d+/reprogramacion/vista-previa")
+                                 || path.equals("/socios/97000003/membresias/9703/reprogramacion/vista-previa");
                         case "POST" -> path.equals("/pagos") || path.equals("/pagos/vista-previa-cobertura")
-                                || path.equals("/socios/93000005/membresias/9390/reprogramacion");
+                                || path.equals("/socios/93000005/membresias/9390/reprogramacion")
+                                || path.matches("/socios/97000003/membresias/9703/correccion-cobertura(/vista-previa)?");
                         case "DELETE" -> path.equals("/pagos/" + fixture.get("duplicado"));
                         case "PATCH" -> path.matches("/pagos/\\d+/anular") || path.equals("/productos/9301")
                                 || path.equals("/socios/" + D);
@@ -177,7 +264,12 @@ class MembresiasFrontendTest {
                     if (call.has("body")) {
                         String body = call.get("body").asText();
                         if (method.equals("POST") && path.startsWith("/pagos")) {
-                            assertTrue(List.of(A, B, C, D).contains(mapper.readTree(body).path("dniSocio").asText()));
+                            var comando = mapper.readTree(body);
+                            String socio = comando.path("dniSocio").asText();
+                            assertTrue(List.of(A, B, C, D, "97000001", "97000002").contains(socio)
+                                    || (path.equals("/pagos/vista-previa-cobertura") && socio.equals("93000006"))
+                                    || (comando.path("dniSocio").isNull() && comando.path("detalles").size() == 1
+                                        && comando.path("detalles").get(0).path("idProducto").asInt() == 9701));
                         }
                         req.contentType("application/json").content(body);
                     }
@@ -242,12 +334,17 @@ class MembresiasFrontendTest {
             try (var r = s.executeQuery("""
                     SELECT p.monto,sm.id_sm,sm.fecha_inicio,sm.inicio_contratado
                     FROM pago p JOIN detalle_pago d USING(id_pago) JOIN socio_membresia sm USING(id_sm)
-                    WHERE p.dni_socio='93000005'
+                    WHERE p.dni_socio='93000005' ORDER BY sm.fecha_inicio
                     """)) {
                 assertTrue(r.next());
                 assertEquals(200, r.getInt(1));
                 assertEquals(9390, r.getInt(2));
                 assertEquals(hoy, r.getObject(3, LocalDate.class));
+                assertNull(r.getObject(4));
+                assertTrue(r.next());
+                assertEquals(200, r.getInt(1));
+                assertEquals(9391, r.getInt(2));
+                assertEquals(hoy.plusDays(30), r.getObject(3, LocalDate.class));
                 assertNull(r.getObject(4));
                 assertFalse(r.next());
             }

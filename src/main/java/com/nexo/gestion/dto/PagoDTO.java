@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -18,6 +19,11 @@ public record PagoDTO(
         BigDecimal monto,
         List<DetallePagoDTO> detalles,
         String dniSocio,
-        String nombreSocio
+        String nombreSocio,
+        Instant registradoEn
 ) {
+    public PagoDTO(Integer idPago, EstadoPago estado, LocalDate fecha, BigDecimal monto,
+                   List<DetallePagoDTO> detalles, String dniSocio, String nombreSocio) {
+        this(idPago, estado, fecha, monto, detalles, dniSocio, nombreSocio, null);
+    }
 }

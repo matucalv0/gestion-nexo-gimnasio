@@ -24,3 +24,40 @@
   background: rgba(255, 255, 255, 0.02);
 }
 
+.ficha-identidad { overflow-wrap: anywhere; }
+.ficha-resumen { display: flex; flex-wrap: wrap; gap: 1rem 2rem; padding: 1rem; }
+.ficha-indicador { flex: 1 1 9rem; min-width: 0; }
+.ficha-filtros { display: flex; flex-wrap: wrap; gap: .25rem .75rem; border-bottom: 1px solid #39353a; }
+.ficha-filtros button {
+  padding: .45rem .15rem;
+  font-size: .875rem;
+  font-weight: 650;
+  color: #b5b4be;
+  border-bottom: 2px solid transparent;
+}
+.ficha-filtros button[aria-pressed="true"] { color: white; border-color: var(--orange); }
+.ficha-periodo { padding-block: .75rem; border-bottom: 1px solid #29282d; overflow-wrap: anywhere; }
+.ficha-periodo[data-estado="VIGENTE"] { border-inline-start: 3px solid var(--orange); padding-inline-start: .75rem; }
+.ficha-periodo header { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; }
+.ficha-periodo header h3 { color: white; font-weight: 700; }
+.ficha-periodo summary { cursor: pointer; }
+.ficha-renovacion { padding-bottom: 1rem; margin-bottom: 1rem; border-bottom: 1px solid #39353a; }
+.ficha-renovacion-campos { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-block: .5rem; }
+.ficha-renovacion-campos input { width: auto; }
+.ficha-renovacion-campos .form-input { max-width: 100%; }
+.ficha-socio .btn-primary:not(.hidden), .ficha-socio .btn-secondary:not(.hidden):not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  border-radius: .55rem;
+  padding: .55rem .8rem;
+  font-size: .875rem;
+}
+.ficha-pagos th, .ficha-pagos td { padding-inline: .65rem; }
+.ficha-pagos th:last-child { letter-spacing: 0; }
+@media (max-width: 639px) {
+  .ficha-cabecera-icono { display: none; }
+  .ficha-socio header h1 { font-size: 1.2rem; }
+  .ficha-hero { padding: .9rem; }
+  .ficha-estado { flex-direction: row; flex-wrap: wrap; align-items: center; }
+}

@@ -2415,3 +2415,35 @@ input.flatpickr-input[readonly] {
 
 
 
+.confirmacion-nexo {
+  margin: auto;
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  color: var(--beige);
+  background: #111114;
+  border: 1px solid #39353a;
+  border-radius: 1rem;
+  padding: clamp(1rem, 4vw, 1.5rem);
+}
+
+.confirmacion-nexo::backdrop { background: rgb(0 0 0 / 75%); }
+.confirmacion-nexo h2 { color: white; font-size: 1.2rem; font-weight: 700; }
+.confirmacion-contenido { display: grid; gap: .6rem; margin-block: .85rem 1.25rem; }
+.confirmacion-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.confirmacion-acciones button { padding: .6rem .9rem; border-radius: .55rem; font-size: .875rem; }
+.impacto-cobertura {
+  margin-block: .75rem;
+  padding: .75rem 1rem;
+  border-inline-start: 3px solid #6b7280;
+  background: rgb(255 255 255 / 4%);
+  color: #e5e7eb;
+  font-size: .875rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.impacto-cobertura[data-estado="advertencia"] {
+  border-color: #fbbf24;
+  background: rgb(251 191 36 / 9%);
+  color: #fde68a;
+}

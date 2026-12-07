@@ -24,7 +24,7 @@ class NexoContextSmokeTest {
             }
             var flyway = Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load();
-            assertEquals(13, flyway.migrate().migrationsExecuted);
+            assertEquals(14, flyway.migrate().migrationsExecuted);
             assertTrue(flyway.validateWithResult().validationSuccessful);
             System.out.println("N06A_FLYWAY_VALIDATED=V1-V12");
 

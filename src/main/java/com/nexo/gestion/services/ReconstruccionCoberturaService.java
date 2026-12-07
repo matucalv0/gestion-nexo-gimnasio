@@ -23,7 +23,15 @@ class ReconstruccionCoberturaService {
         this.contratos = contratos;
     }
 
-    record Movimiento(SocioMembresia contrato, LocalDate inicio, LocalDate fin) {
+    record Movimiento(SocioMembresia contrato, LocalDate inicio, LocalDate fin,
+                      boolean cambiarPredecesor, SocioMembresia nuevoPredecesor, boolean nuevaConocida) {
+        Movimiento(SocioMembresia contrato, LocalDate inicio, LocalDate fin) {
+            this(contrato, inicio, fin, false, null, false);
+        }
+        Movimiento(SocioMembresia contrato, LocalDate inicio, LocalDate fin,
+                   boolean cambiarPredecesor, SocioMembresia nuevoPredecesor) {
+            this(contrato, inicio, fin, cambiarPredecesor, nuevoPredecesor, true);
+        }
         Periodo destino() { return new Periodo(inicio, fin); }
 
         ImpactoCoberturaDTO.Cambio impacto() {
@@ -32,7 +40,7 @@ class ReconstruccionCoberturaService {
         }
     }
 
-    List<Movimiento> preparar(SocioMembresia eliminado, int pago, LocalDate hoy) {
+    List<Movimiento> preparar(SocioMembresia eliminado, int pago, LocalDate hoy, boolean altaEnHueco) {
         if (eliminado.getFechaHasta() == null || eliminado.getFechaHasta().isBefore(eliminado.getFechaInicio())) {
             throw rechazar(eliminado, "La cobertura a revertir no tiene un rango efectivo comprobable", List.of());
         }
@@ -42,12 +50,26 @@ class ReconstruccionCoberturaService {
         for (var previo : contratos.movimientosDelPago(pago)) {
             // Una reprogramación administrativa cita el pago del propio contrato.
             // La compra original solo puede mover contratos de otros pagos.
-            if (eliminado.getIdSm().equals(previo.getIdContrato()) && "REPROGRAMACION".equals(previo.getOperacion())) continue;
+            if (eliminado.getIdSm().equals(previo.getIdContrato())
+                    && ("REPROGRAMACION".equals(previo.getOperacion()) || "CORRECCION_RETRO".equals(previo.getOperacion()))) {
+                continue;
+            }
             var contrato = porId.get(previo.getIdContrato());
             if (contrato == null) {
                 throw rechazar(eliminado, "El historial contractual no coincide con el socio", List.of());
             }
             var movimiento = new Movimiento(contrato, previo.getInicioAnterior(), previo.getFinAnterior());
+            if (previo.getDependenciaActualizada()) {
+                if (previo.getDependenciaAnteriorConocida() == null) {
+                    throw rechazar(eliminado, "El linaje anterior no está registrado íntegramente", List.of());
+                }
+                var anterior = previo.getPredecesorAnterior() == null ? null : porId.get(previo.getPredecesorAnterior());
+                if (previo.getPredecesorAnterior() != null && (anterior == null || !anterior.isActivo())) {
+                    throw rechazar(eliminado, "El predecesor anterior no está disponible", List.of());
+                }
+                movimiento = new Movimiento(contrato, previo.getInicioAnterior(), previo.getFinAnterior(),
+                        true, anterior, previo.getDependenciaAnteriorConocida());
+            }
             if (!previo.getUltimo() || contrato.isActivo() != previo.getActivoNuevo()
                     || !Objects.equals(contrato.getFechaInicio(), previo.getInicioNuevo())
                     || !Objects.equals(contrato.getFechaHasta(), previo.getFinNuevo())) {
@@ -66,7 +88,19 @@ class ReconstruccionCoberturaService {
                 .sorted(Comparator.comparing(SocioMembresia::getFechaInicio).thenComparing(SocioMembresia::getIdSm))
                 .toList();
         if (eliminado.isActivo()) {
-            desplazarCadena(eliminado, hoy, restantes, movimientos);
+            desplazarCadena(eliminado, hoy, restantes, movimientos, altaEnHueco && movimientos.isEmpty());
+        }
+        for (var contrato : restantes) {
+            var padre = contrato.getPredecesor();
+            if (padre == null) continue;
+            if (padre.getIdSm().equals(eliminado.getIdSm())) {
+                var cambio = movimientos.get(contrato.getIdSm());
+                if (cambio == null || !cambio.cambiarPredecesor()) {
+                    throw rechazar(eliminado, "La renovación dependiente no puede reconstruirse con seguridad", movimientos.values());
+                }
+            } else if (movimientos.containsKey(padre.getIdSm()) && !movimientos.containsKey(contrato.getIdSm())) {
+                throw rechazar(eliminado, "La reconstrucción dejaría una renovación dependiente sin trasladar", movimientos.values());
+            }
         }
         validarOrden(eliminado, restantes, movimientos);
         return List.copyOf(movimientos.values());
@@ -94,15 +128,34 @@ class ReconstruccionCoberturaService {
         var movimientos = new LinkedHashMap<Integer, Movimiento>();
         LocalDate siguienteOriginal = objetivo.getFechaInicio();
         LocalDate siguienteNuevo = hoy;
+        SocioMembresia previo = null;
         for (var contrato : futuros) {
             if (!contrato.getFechaInicio().equals(siguienteOriginal)) break;
             if (contrato != objetivo && contrato.getModalidadInicio() == ModalidadInicio.PERSONALIZADA) {
                 throw rechazar(objetivo, "La cadena incluye una fecha posterior expresamente acordada", List.of());
             }
+            if (contrato != objetivo && contrato.isDependenciaConocida()
+                    && (contrato.getPredecesor() == null || !contrato.getPredecesor().getIdSm().equals(previo.getIdSm()))) {
+                break;
+            }
             var movimiento = trasladar(contrato, siguienteNuevo);
+            if (contrato == objetivo && (!contrato.isDependenciaConocida() || contrato.getPredecesor() != null)) {
+                movimiento = new Movimiento(contrato, movimiento.inicio(), movimiento.fin(), true, null);
+            } else if (contrato != objetivo && !contrato.isDependenciaConocida()) {
+                // El adelanto explícito determina la nueva relación; no se completa el pasado.
+                movimiento = new Movimiento(contrato, movimiento.inicio(), movimiento.fin(), true, previo);
+            }
             movimientos.put(contrato.getIdSm(), movimiento);
             siguienteOriginal = contrato.getFechaHasta().plusDays(1);
             siguienteNuevo = movimiento.fin().plusDays(1);
+            previo = contrato;
+        }
+        for (var contrato : futuros) {
+            var padre = contrato.getPredecesor();
+            if (padre != null && movimientos.containsKey(padre.getIdSm())
+                    && !movimientos.containsKey(contrato.getIdSm())) {
+                throw rechazar(objetivo, "El adelanto dejaría una renovación dependiente sin trasladar", movimientos.values());
+            }
         }
         validarOrden(objetivo, futuros, movimientos);
         return List.copyOf(movimientos.values());
@@ -114,9 +167,10 @@ class ReconstruccionCoberturaService {
     }
 
     private void desplazarCadena(SocioMembresia eliminado, LocalDate hoy, List<SocioMembresia> restantes,
-                                 Map<Integer, Movimiento> movimientos) {
+                                 Map<Integer, Movimiento> movimientos, boolean soloDependenciaExplicita) {
         LocalDate antes = eliminado.getFechaHasta().plusDays(1);
         LocalDate despues = eliminado.getFechaInicio().isBefore(hoy) ? hoy : eliminado.getFechaInicio();
+        Integer predecesorEsperado = eliminado.getIdSm();
         for (var contrato : restantes) {
             LocalDate inicio = contrato.getFechaInicio();
             if (inicio.isBefore(antes)) {
@@ -128,6 +182,12 @@ class ReconstruccionCoberturaService {
                 continue;
             }
             if (inicio.isAfter(antes)) break; // Brecha anterior a esta reversión.
+            var padre = contrato.getPredecesor();
+            if (contrato.isDependenciaConocida()) {
+                if (padre == null || !predecesorEsperado.equals(padre.getIdSm())) break;
+            } else if (soloDependenciaExplicita) {
+                break; // No atribuir causalidad a un contrato histórico desconocido.
+            }
             if (contrato.getFechaHasta() == null || contrato.getFechaHasta().isBefore(inicio)) {
                 throw rechazar(eliminado, "El siguiente contrato no tiene una duración verificable", List.of());
             }
@@ -140,12 +200,28 @@ class ReconstruccionCoberturaService {
                 if (!inicio.isAfter(hoy) || contrato.getModalidadInicio() == ModalidadInicio.PERSONALIZADA) {
                     throw rechazar(eliminado, "El siguiente contrato ya inició o tiene fecha expresamente acordada", List.of(ajuste));
                 }
+                if (padre != null && padre.getIdSm().equals(eliminado.getIdSm())) {
+                    var anterior = eliminado.getPredecesor();
+                    if (anterior != null && anterior.isActivo() && anterior.getFechaHasta() != null
+                            && anterior.getFechaHasta().plusDays(1).equals(inicioPropuesto)) {
+                        ajuste = new Movimiento(contrato, ajuste.inicio(), ajuste.fin(), true, anterior);
+                    } else if (!inicioPropuesto.isAfter(hoy) || inicioPropuesto.equals(eliminado.getFechaInicio())
+                            && eliminado.isDependenciaConocida() && anterior == null) {
+                        ajuste = new Movimiento(contrato, ajuste.inicio(), ajuste.fin(), true, null);
+                    } else {
+                        throw rechazar(eliminado, "No se puede determinar el nuevo predecesor contractual", List.of(ajuste));
+                    }
+                }
                 movimientos.put(contrato.getIdSm(), ajuste);
                 despues = ajuste.fin().plusDays(1);
             } else {
+                if (padre != null && padre.getIdSm().equals(eliminado.getIdSm())) {
+                    throw rechazar(eliminado, "No se puede conservar un vínculo hacia una cobertura anulada", List.of());
+                }
                 despues = contrato.getFechaHasta().plusDays(1);
             }
             antes = contrato.getFechaHasta().plusDays(1);
+            predecesorEsperado = contrato.getIdSm();
         }
     }
 
@@ -178,6 +254,15 @@ class ReconstruccionCoberturaService {
         var periodo = movimiento.contrato();
         contratos.registrarCambio(periodo.getIdSm(), pago, operacion, periodo.getFechaInicio(),
                 periodo.getFechaHasta(), movimiento.inicio(), movimiento.fin(), true);
+        if (movimiento.cambiarPredecesor()) {
+            var anterior = periodo.getPredecesor();
+            contratos.registrarDependencia(periodo.getIdSm(), pago, periodo.isDependenciaConocida(),
+                    anterior == null ? null : anterior.getIdSm(),
+                    movimiento.nuevaConocida(),
+                    movimiento.nuevoPredecesor() == null ? null : movimiento.nuevoPredecesor().getIdSm());
+            if (movimiento.nuevaConocida()) periodo.establecerPredecesor(movimiento.nuevoPredecesor());
+            else periodo.restaurarDependenciaDesconocida();
+        }
         periodo.setFechaInicio(movimiento.inicio());
         periodo.setFechaHasta(movimiento.fin());
     }

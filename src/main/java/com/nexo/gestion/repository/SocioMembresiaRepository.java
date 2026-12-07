@@ -69,6 +69,32 @@ AND sm.fechaHasta >= CURRENT_DATE
     void registrarCambio(int contrato, int pago, String operacion, LocalDate inicio, LocalDate fin,
                          LocalDate nuevoInicio, LocalDate nuevoFin, boolean activo);
 
+    @Modifying
+    @Query(value = """
+            UPDATE cambio_cobertura SET dependencia_actualizada=true,
+                dependencia_anterior_conocida=:conocida, dependencia_nueva_conocida=:nuevaConocida,
+                predecesor_anterior=:anterior, predecesor_nuevo=:nuevo
+            WHERE id=(SELECT max(id) FROM cambio_cobertura WHERE id_sm=:contrato AND id_pago=:pago)
+            """, nativeQuery = true)
+    void registrarDependencia(int contrato, int pago, boolean conocida, Integer anterior, boolean nuevaConocida, Integer nuevo);
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO cambio_cobertura(id_sm, id_pago, operacion, inicio_anterior, fin_anterior,
+                inicio_nuevo, fin_nuevo, activo_nuevo, actor_admin, motivo, token_confirmado, registrado_en)
+            VALUES (:contrato, :pago, 'CORRECCION_RETRO', :inicio, :fin, :nuevoInicio, :nuevoFin, true,
+                :actor, :motivo, :token, clock_timestamp())
+            """, nativeQuery = true)
+    void registrarCorreccion(int contrato, int pago, LocalDate inicio, LocalDate fin, LocalDate nuevoInicio,
+                             LocalDate nuevoFin, String actor, String motivo, String token);
+
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM cambio_cobertura
+            WHERE token_confirmado=:token AND id_sm=:contrato AND actor_admin=:actor
+              AND inicio_nuevo=:inicio AND motivo=:motivo)
+            """, nativeQuery = true)
+    boolean correccionConfirmada(int contrato, String actor, LocalDate inicio, String motivo, String token);
+
     interface MovimientoPrevio {
         Integer getIdContrato();
         String getOperacion();
@@ -78,12 +104,18 @@ AND sm.fechaHasta >= CURRENT_DATE
         LocalDate getFinNuevo();
         boolean getActivoNuevo();
         boolean getUltimo();
+        boolean getDependenciaActualizada();
+        Boolean getDependenciaAnteriorConocida();
+        Integer getPredecesorAnterior();
     }
 
     @Query(value = """
             SELECT c.id_sm AS "idContrato", c.operacion, c.inicio_anterior AS "inicioAnterior",
                    c.fin_anterior AS "finAnterior", c.inicio_nuevo AS "inicioNuevo",
                    c.fin_nuevo AS "finNuevo", c.activo_nuevo AS "activoNuevo",
+                   c.dependencia_actualizada AS "dependenciaActualizada",
+                   c.dependencia_anterior_conocida AS "dependenciaAnteriorConocida",
+                   c.predecesor_anterior AS "predecesorAnterior",
                    NOT EXISTS (SELECT 1 FROM cambio_cobertura posterior
                        WHERE posterior.id_sm=c.id_sm AND posterior.id>c.id) AS ultimo
             FROM cambio_cobertura c WHERE c.id_pago=:pago ORDER BY c.id

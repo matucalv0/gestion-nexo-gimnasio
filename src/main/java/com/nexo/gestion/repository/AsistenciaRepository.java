@@ -24,19 +24,30 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
     """)
     List<Asistencia> buscarPorNombreODni(@Param("q") String q);
 
-    @EntityGraph(attributePaths = {"socio"})
-    @Query("""
-    SELECT a FROM Asistencia a
-    JOIN a.socio s
-    WHERE (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
-      AND a.idAsistencia.fechaHora >= :desde
-      AND a.idAsistencia.fechaHora <= :hasta
-    ORDER BY a.idAsistencia.fechaHora DESC
-    """)
-    org.springframework.data.domain.Page<Asistencia> buscarAsistenciasPaginadas(
+    String FILTRO_REGISTRO = """
+            FROM asistencia a JOIN socio s ON s.dni = a.dni
+            WHERE (cast(:q as text) IS NULL OR lower(s.nombre) LIKE :q OR s.dni LIKE :q)
+              AND a.fecha_hora >= (cast(:desde as timestamp) AT TIME ZONE 'America/Argentina/Buenos_Aires')
+              AND a.fecha_hora < (cast(:hastaExclusivo as timestamp) AT TIME ZONE 'America/Argentina/Buenos_Aires')
+            """;
+
+    interface FilaRegistro {
+        String getNombre();
+        String getDni();
+        String getFechaHora();
+        String getEstado();
+    }
+
+    @Query(value = """
+            SELECT s.nombre, a.dni, a.estado_asistencia AS estado,
+              to_char(a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires',
+                      'YYYY-MM-DD"T"HH24:MI:SS.US') AS "fechaHora"
+            """ + FILTRO_REGISTRO + " ORDER BY a.fecha_hora DESC, a.dni",
+            countQuery = "SELECT COUNT(*) " + FILTRO_REGISTRO, nativeQuery = true)
+    org.springframework.data.domain.Page<FilaRegistro> buscarAsistenciasPaginadas(
             @Param("q") String q,
-            @Param("desde") LocalDateTime desde,
-            @Param("hasta") LocalDateTime hasta,
+            @Param("desde") LocalDate desde,
+            @Param("hastaExclusivo") LocalDate hastaExclusivo,
             org.springframework.data.domain.Pageable pageable
     );
 
@@ -70,16 +81,20 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
     @Query(value = """
             SELECT COUNT(*) FROM ASISTENCIA A\s
             WHERE A.DNI = :dni AND
-            (a.fecha_hora::date >= date_trunc('week', CURRENT_DATE)::date
-            AND a.fecha_hora::date <  (date_trunc('week', CURRENT_DATE) + INTERVAL '1 week')::date)
+            (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                >= date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+            AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                < date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 week'
             """, nativeQuery = true)
 
     Integer asistenciaSocioEstaSemana(@Param("dni") String dni);
 
     @Query(value = """
             SELECT COUNT(*) FROM ASISTENCIA A
-            WHERE a.fecha_hora::date >= date_trunc('month', CURRENT_DATE)::date
-                          AND a.fecha_hora::date <  (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month')::date;
+            WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                    >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+              AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                    < date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 month'
             """, nativeQuery = true)
 
     Integer asistenciasTotalMes();
@@ -88,8 +103,10 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
             WITH asistencias_por_socio AS (
               SELECT a.dni, COUNT(*) AS total
               FROM asistencia a
-              WHERE a.fecha_hora >= date_trunc('month', CURRENT_DATE)
-                AND a.fecha_hora <  CURRENT_DATE + INTERVAL '1 day'
+              WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                      >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+                      <= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
               GROUP BY a.dni
             ),
             max_asistencias AS (
@@ -117,7 +134,7 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
              INTERVAL '1 day'
          ) d
     LEFT JOIN asistencia a
-           ON a.fecha_hora::date = d::date
+           ON (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::date = d::date
     GROUP BY d
     ORDER BY d
     """,
@@ -154,19 +171,24 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
 
     // Hora pico: contar asistencias por hora del día (mes actual)
     @Query(value = """
-        SELECT EXTRACT(HOUR FROM a.fecha_hora) as hora, COUNT(*) as total
+        SELECT EXTRACT(HOUR FROM a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires') AS hora,
+               COUNT(*) AS total
         FROM asistencia a
-        WHERE EXTRACT(MONTH FROM a.fecha_hora) = EXTRACT(MONTH FROM CURRENT_DATE)
-          AND EXTRACT(YEAR FROM a.fecha_hora) = EXTRACT(YEAR FROM CURRENT_DATE)
-        GROUP BY EXTRACT(HOUR FROM a.fecha_hora)
-        ORDER BY total DESC
+        WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+          AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                < date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 month'
+        GROUP BY hora
+        ORDER BY total DESC, hora
         """, nativeQuery = true)
     List<Object[]> asistenciasPorHora();
 
     @Query(value = """
             SELECT COUNT(*) FROM asistencia a
-            WHERE a.fecha_hora >= date_trunc('month', CURRENT_DATE - INTERVAL '1 month')
-              AND a.fecha_hora < date_trunc('month', CURRENT_DATE)
+            WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                    >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') - INTERVAL '1 month'
+              AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                    < date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
             """, nativeQuery = true)
     Integer asistenciasTotalMesAnterior();
 

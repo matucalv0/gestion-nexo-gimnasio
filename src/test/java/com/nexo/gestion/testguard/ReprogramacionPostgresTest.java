@@ -37,7 +37,7 @@ class ReprogramacionPostgresTest {
         try (var sandbox = PostgresSandbox.start()) {
             sandbox.initializeMarker();
             var ds = sandbox.dataSource();
-            assertEquals(13, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
+            assertEquals(14, Flyway.configure().dataSource(ds).locations("classpath:db/migration")
                     .baselineOnMigrate(true).baselineVersion("0").load().migrate().migrationsExecuted);
             try (var context = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
                 var lab = new Laboratorio(new JdbcTemplate(ds),

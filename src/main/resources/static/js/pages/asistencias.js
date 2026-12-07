@@ -3,7 +3,7 @@ import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { renderPagination } from "../ui/pagination.js";
 import { renderMasterTable, createAvatarCell } from "../ui/tabla.js";
-import { formatDateTime } from "../utils/date-utils.js";
+import { fechaComercialISO, formatDate } from "../utils/date-utils.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
 
 checkAuth();
@@ -12,6 +12,7 @@ const API_URL = "/asistencias";
 
 // Estado paginación
 let currentPage = 0;
+let solicitudTabla = 0;
 const pageSize = 20;
 
 export function init() {
@@ -28,16 +29,16 @@ export function init() {
   // Leer parámetros URL (para redirección desde dashboard y asistencias)
   const params = getRouteParams();
   const initDate = params.get("date");
-  const forceFocus = params.get("focus");
   const inputMes = document.getElementById("filtroMesAsistencias");
 
   // Inicializar fechas (últimos 30 días)
-  const hoy = new Date();
-  const hace30dias = new Date();
-  hace30dias.setDate(hoy.getDate() - 30);
+  const hoy = fechaComercialISO();
+  const hace30dias = new Date(`${hoy}T12:00:00Z`);
+  hace30dias.setUTCDate(hace30dias.getUTCDate() - 30);
 
-  if (inputHasta) inputHasta.value = hoy.toISOString().split("T")[0];
-  if (inputDesde) inputDesde.value = hace30dias.toISOString().split("T")[0];
+  if (inputHasta) inputHasta.value = initDate || hoy;
+  if (inputDesde) inputDesde.value = initDate || hace30dias.toISOString().split("T")[0];
+  currentPage = 0;
 
   document
     .getElementById("btnHome")
@@ -87,6 +88,7 @@ export function destroy() {
 /* ================== ASISTENCIAS (TABLA) ================== */
 
 async function cargarAsistencias(tablaBody) {
+  const solicitud = ++solicitudTabla;
   try {
     if (!tablaBody) return;
 
@@ -100,7 +102,9 @@ async function cargarAsistencias(tablaBody) {
     if (hasta) url += `&hasta=${hasta}`;
 
     const res = await authFetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const pageData = await res.json();
+    if (solicitud !== solicitudTabla || !tablaBody.isConnected) return;
 
     // pageData es PageResponseDTO
     renderAsistenciasTable(tablaBody, pageData.content);
@@ -115,6 +119,7 @@ async function cargarAsistencias(tablaBody) {
       },
     );
   } catch (err) {
+    if (solicitud !== solicitudTabla || !tablaBody?.isConnected) return;
     console.error(err);
     Alerta.error("Error al cargar asistencias");
   }
@@ -136,8 +141,18 @@ function renderAsistenciasTable(tablaBody, asistencias) {
         className: "text-left font-mono text-xs text-gray-400"
       },
       {
-        className: "text-right font-mono text-xs text-gray-300 tabular-nums",
-        format: (val, a) => formatDateTime(a.fechaHora)
+        field: "fechaHora",
+        className: "text-left font-mono text-xs text-gray-300 tabular-nums whitespace-nowrap",
+        format: valor => formatDate(valor?.slice(0, 10))
+      },
+      {
+        field: "fechaHora",
+        className: "text-left font-mono text-xs text-gray-300 tabular-nums",
+        format: valor => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(valor) ? valor.slice(11, 16) : "—"
+      },
+      {
+        field: "estado",
+        format: estado => ({ VALIDA: "Válida", PENDIENTE: "Pendiente" })[estado] ?? "—"
       }
     ]
   });
@@ -377,8 +392,7 @@ async function cargarGrafico() {
 /* ================== UTIL ================== */
 
 function mesActualISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return fechaComercialISO().slice(0, 7);
 }
 
 function renderVariacion(elementId, variacion) {

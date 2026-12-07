@@ -44,7 +44,19 @@ class CoberturaTemporalTest {
         assertEquals(0, resumen.diasPeriodoActual());
         assertEquals(0, resumen.diasContinuos());
         assertNull(resumen.finContinuo());
+        assertNull(resumen.origenFinContinuo());
         assertEquals(hoy.plusDays(2), resumen.proximoInicio());
+    }
+
+    @Test
+    void conservaElPeriodoQueRealmenteExtendioLaContinuidad() {
+        var hoy = LocalDate.of(2025, 1, 1);
+        var vigente = new CoberturaTemporal.Periodo(hoy, hoy.plusDays(4));
+        var renovacion = new CoberturaTemporal.Periodo(hoy.plusDays(5), hoy.plusDays(9));
+        var separado = new CoberturaTemporal.Periodo(hoy.plusDays(12), hoy.plusDays(20));
+        var resumen = CoberturaTemporal.resumir(hoy, List.of(separado, renovacion, vigente));
+        assertSame(renovacion, resumen.origenFinContinuo());
+        assertEquals(hoy.plusDays(9), resumen.finContinuo());
     }
 
     @Test

@@ -37,6 +37,12 @@ public class SocioMembresia {
     @Enumerated(EnumType.STRING)
     @Column(length = 20, updatable = false)
     private ModalidadInicio modalidadInicio;
+    @Column(name = "dependencia_conocida", nullable = false)
+    private boolean dependenciaConocida;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "id_predecesor")
+    private SocioMembresia predecesor;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "dni_socio")
@@ -84,6 +90,29 @@ public class SocioMembresia {
     public Integer getCupoSemanalContratado() { return cupoSemanalContratado; }
     public ModalidadInicio getModalidadInicio() { return modalidadInicio; }
     public Long getVersion() { return version; }
+    public boolean isDependenciaConocida() { return dependenciaConocida; }
+    public SocioMembresia getPredecesor() { return predecesor; }
+
+    public void establecerPredecesor(SocioMembresia anterior) {
+        if (anterior != null && (socio == null || anterior.getSocio() == null
+                || !java.util.Objects.equals(socio.getDni(), anterior.getSocio().getDni()))) {
+            throw new IllegalArgumentException("La dependencia debe pertenecer al mismo socio");
+        }
+        var visitados = new java.util.HashSet<Integer>();
+        for (var actual = anterior; actual != null; actual = actual.getPredecesor()) {
+            if (actual == this || idSm != null && idSm.equals(actual.getIdSm())
+                    || actual.getIdSm() != null && !visitados.add(actual.getIdSm())) {
+                throw new IllegalArgumentException("La dependencia contractual no puede formar ciclos");
+            }
+        }
+        predecesor = anterior;
+        dependenciaConocida = true;
+    }
+
+    public void restaurarDependenciaDesconocida() {
+        predecesor = null;
+        dependenciaConocida = false;
+    }
 
     public String nombrePlan() {
         return duracionContratada != null ? nombrePlanContratado : membresia == null ? null : membresia.getNombre();

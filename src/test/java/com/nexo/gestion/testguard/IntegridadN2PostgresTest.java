@@ -52,7 +52,8 @@ class IntegridadN2PostgresTest {
             assertEquals(12, flyway.target("12").load().migrate().migrationsExecuted);
             LocalDate hoy = CoberturaTemporal.hoy();
             sembrar(jdbc, hoy);
-            var vigente = flyway.target("13").load();
+            assertEquals(1, flyway.target("13").load().migrate().migrationsExecuted);
+            var vigente = flyway.target("14").load();
             assertEquals(1, vigente.migrate().migrationsExecuted);
             assertTrue(vigente.validateWithResult().validationSuccessful);
             try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
@@ -78,7 +79,7 @@ class IntegridadN2PostgresTest {
         var ejecutor = Executors.newFixedThreadPool(2);
         try {
             cruzar(contexto, ejecutor,
-                    () -> idPago.complete(pagos.crearPago(venta(null, producto(81, 1))).idPago()),
+                    () -> idPago.complete(ventaProductos(pagos, producto(81, 1)).idPago()),
                     () -> mvc.perform(patch("/productos/81").contentType("application/json").content(ajuste))
                             .andExpect(status().isConflict()).andExpect(jsonPath("$.message", containsString("Volvé a cargar"))));
             int pago = idPago.join();
@@ -86,21 +87,21 @@ class IntegridadN2PostgresTest {
             int pagosPrevios = contar(db, "pago");
             // El reverso tiene el producto bloqueado hasta confirmar; la venta debe leer el stock repuesto.
             cruzar(contexto, ejecutor, () -> { pagos.anularPago(pago); return null; },
-                    () -> pagos.crearPago(venta(null, producto(81, 1))));
+                    () -> ventaProductos(pagos, producto(81, 1)));
             assertEquals(0, stock(db, 81));
             assertEquals("ANULADO", db.queryForObject("SELECT estado FROM pago WHERE id_pago=?", String.class, pago));
             assertEquals(pagosPrevios + 1, contar(db, "pago"));
 
             // Órdenes opuestos en el comando, orden común de adquisición en PostgreSQL.
-            cruzar(contexto, ejecutor, () -> pagos.crearPago(venta(null, producto(83, 1), producto(82, 1))),
-                    () -> pagos.crearPago(venta(null, producto(82, 1), producto(83, 1))));
+            cruzar(contexto, ejecutor, () -> ventaProductos(pagos, producto(83, 1), producto(82, 1)),
+                    () -> ventaProductos(pagos, producto(82, 1), producto(83, 1)));
             assertEquals(1, stock(db, 82));
             assertEquals(1, stock(db, 83));
 
             int antes = contar(db, "pago");
             int detalles = contar(db, "detalle_pago");
             int contratos = contar(db, "socio_membresia");
-            cruzar(contexto, ejecutor, () -> pagos.crearPago(venta(null, producto(82, 1))),
+            cruzar(contexto, ejecutor, () -> ventaProductos(pagos, producto(82, 1)),
                     () -> assertThrows(IllegalStateException.class,
                             () -> pagos.crearPago(venta("81000003",
                                     new DetallePagoCreateDTO(1, null, null, null, 81),
@@ -116,7 +117,7 @@ class IntegridadN2PostgresTest {
                     () -> mvc.perform(patch("/productos/81").contentType("application/json")
                                     .content(ajuste.replace("\"version\":0", "\"version\":" + version)))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.stock").value(7)),
-                    () -> pagos.crearPago(venta(null, producto(81, 1))));
+                    () -> ventaProductos(pagos, producto(81, 1)));
             assertEquals(6, stock(db, 81));
         } finally {
             ejecutor.shutdownNow();
@@ -131,7 +132,7 @@ class IntegridadN2PostgresTest {
                 .andExpect(status().isConflict());
         assertEquals(6, stock(db, 81));
 
-        int mixta = pagos.crearPago(venta(null, producto(83, 1), producto(81, 1))).idPago();
+        int mixta = ventaProductos(pagos, producto(83, 1), producto(81, 1)).idPago();
         int version = db.queryForObject("SELECT version FROM producto WHERE id_producto=81", Integer.class);
         mvc.perform(patch("/productos/81").contentType("application/json")
                         .content(ajuste.replace("\"version\":0", "\"version\":" + version)
@@ -412,6 +413,12 @@ class IntegridadN2PostgresTest {
 
     private static PagoCreateDTO venta(String dni, DetallePagoCreateDTO... detalles) {
         return new PagoCreateDTO(EstadoPago.PAGADO, dni, 81, "81999999", List.of(detalles));
+    }
+
+    private static com.nexo.gestion.dto.PagoDTO ventaProductos(PagoService pagos, DetallePagoCreateDTO... detalles) {
+        var venta = venta(null, detalles);
+        venta.setConfirmacionImpacto(pagos.previsualizarCobertura(venta).token());
+        return pagos.crearPago(venta);
     }
 
     private static void sembrar(JdbcTemplate db, LocalDate hoy) {
