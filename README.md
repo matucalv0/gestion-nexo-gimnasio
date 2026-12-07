@@ -48,6 +48,12 @@ Sistema web con **API REST** que centraliza toda la operación:
 
 ##  Características Principales
 
+### Candidato V14
+
+La ficha renovada (H1), la revisión previa de pagos (H2), la fecha y hora argentina de asistencias (H4) y el flujo visible de reprogramación (H5) cuentan con aceptación del propietario. D9 registra cobros tardíos con importe acreditado, fecha efectiva y auditoría; D10 corrige cobertura abonada sin volver a cobrar. F1–F5 y la corrección final de linaje F2 recibieron aprobación independiente en entorno experimental. Esto no constituye validación del JAR definitivo ni autorización de despliegue.
+
+Las condiciones históricas sin snapshot no se reconstruyen: su cupo usa el plan asociado. D10 rechaza conservadoramente dependencias que no puede resolver. Los reintentos del navegador sobreviven a la recarga en la misma pestaña, no necesariamente a su cierre. El procedimiento focalizado del candidato está en [Validación V14](docs/VALIDACION-CANDIDATO-V14.md).
+
 ### Seguridad
 - ✅ Autenticación stateless con **JWT** (tokens en cookies HttpOnly)
 - ✅ Autorización basada en roles con **Spring Security** y `@PreAuthorize`

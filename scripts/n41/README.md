@@ -4,6 +4,8 @@
 
 La sección de saneamiento y `historico-sintetico.ps1` preservan la evidencia **anterior a D7/D8**, no describen la capacidad actual. No ejecute ese script contra el candidato definitivo: su expectativa B3 de asistencia pendiente contradice D8 y fallará. Para D7/D8 use el procedimiento sintético de abajo; no escribe en una copia de datos reales.
 
+El ejecutor histórico tampoco incorpora la cotización vinculante exigida ahora por F5 para ventas solo de productos. Es un registro histórico, no una prueba mantenida del candidato actual; adaptar únicamente esas ventas no resolvería sus expectativas incompatibles con D8. `funcional.ps1` es un ejecutor distinto y sus resultados históricos no acreditan esta corrección de F2.
+
 ## Ejecutar Parte A en la copia migrada
 
 Desde la raíz del worktree, en **PowerShell 7.2 o superior**:

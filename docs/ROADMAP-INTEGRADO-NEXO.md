@@ -1,6 +1,14 @@
 # Roadmap integrado de estabilización Nexo
 
-> **Estado vigente:** CON-H7, N1.1 y el dominio integrado N1.2–N1.4 están **APPROVED exclusivamente en el entorno experimental**. N2 y sus cuatro hallazgos de revisión H1–H4 también están **APPROVED en ese alcance**, según la revisión independiente aceptada por el usuario. N3.1 y sus hallazgos H1–H6 recibieron **APPROVED definitivo** para el diagnóstico en su alcance documentado. D1–D6 quedan implementadas y verificadas en el entorno experimental; D7 y D8 están **APPROVED** en ese mismo alcance. No hay validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
+> **Estado vigente:** D1–D10 y el candidato V14 cuentan con revisión independiente aprobada en el alcance experimental documentado. La interfaz H1, H2, H4 y H5 fue aceptada por el propietario; F1–F5 quedaron cerrados. No hay validación del JAR definitivo, validación productiva ni autorización de despliegue. Los apartados históricos siguientes se conservan como contexto y no prevalecen sobre este estado.
+
+### Cierre del candidato V14
+
+H1 renovó la ficha; H2 incorporó vista previa y confirmación; H4 muestra fecha y hora comercial argentina; H5 hace visible la reprogramación. D9 separa fecha efectiva y momento de registro del cobro, y D10 corrige cobertura abonada sin otro ingreso. F1 protege el importe acreditado; F2 reconstruye dependencias explícitas; F3 conserva asistencias válidas; F4 recupera el token D10 en la misma pestaña; F5 exige aceptar la cotización vigente de productos.
+
+La implementación registró 3/3 pruebas focales con Chromium y PostgreSQL 14.24 para F1–F5, y 8/8 para la corrección final F2, incluidas instalación limpia y actualización V13→V14. La revisión independiente aprobó F1, F3, F4 y F5; posteriormente aprobó F2 y su linaje explícito. Las evidencias son experimentales con datos sintéticos, no una validación del JAR definitivo. V1–V13 permanecen idénticas al commit `43211ee8da187448f063124828b52001182d916b`.
+
+**Límites:** D10 puede rechazar correcciones con dependencias sin resolver; las condiciones históricas no acreditadas no se inventan y D8 usa el cupo del plan asociado cuando falta snapshot. Los cobros mixtos tardíos requieren precio de producto coherente con la cotización. El reintento en navegador depende de la misma pestaña. [Validación focalizada del JAR V14](VALIDACION-CANDIDATO-V14.md).
 
 ## Estado y límites
 
