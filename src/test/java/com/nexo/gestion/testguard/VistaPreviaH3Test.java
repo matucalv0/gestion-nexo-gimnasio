@@ -5,6 +5,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 
 import java.nio.file.Files;
@@ -18,7 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class VistaPreviaH3Test {
     @Test
     void servirHastaQueElOperadorDetengaLaVistaPrevia() throws Exception {
-        var detener = Path.of("target", "detener-vista-h3");
+        String run = System.getProperty("nexo.preview.run", "");
+        if (!run.isEmpty() && !run.matches("[a-f0-9]{32}")) {
+            throw new IllegalArgumentException("Invalid preview run identifier");
+        }
+        int port = Integer.parseInt(System.getProperty("nexo.preview.port", "8187"));
+        if (port < 0 || port > 65535) throw new IllegalArgumentException("Invalid preview port");
+        var detener = Path.of("target", "detener-vista-h3" + (run.isEmpty() ? "" : "-" + run));
         Files.deleteIfExists(detener);
         try (var sandbox = PostgresSandbox.start()) {
             sandbox.initializeMarker();
@@ -30,12 +37,15 @@ class VistaPreviaH3Test {
             app.setWebApplicationType(WebApplicationType.SERVLET);
             app.addInitializers(context -> context.getEnvironment().getPropertySources().addFirst(
                     new MapPropertySource("vista-previa-h3", Map.of(
-                            "server.address", "127.0.0.1", "server.port", 8187,
+                            "server.address", "127.0.0.1", "server.port", port,
                             "spring.jpa.hibernate.ddl-auto", "validate", "spring.jpa.show-sql", false,
                             "spring.devtools.restart.enabled", false, "cron.membresia.notificacion", "-"))));
             try (var contexto = app.run()) {
                 FixturesRetroactivos.usuarios(contexto);
-                System.out.println("Vista previa H3 disponible en http://127.0.0.1:8187/login.html");
+                int effectivePort = ((ServletWebServerApplicationContext) contexto).getWebServer().getPort();
+                System.out.println("NEXO_PREVIEW_READY run=" + run + " pid=" + ProcessHandle.current().pid()
+                        + " port=" + effectivePort);
+                System.out.println("Vista previa H3 disponible en http://127.0.0.1:" + effectivePort + "/login.html");
                 var carpeta = detener.toAbsolutePath().getParent();
                 try (var eventos = carpeta.getFileSystem().newWatchService()) {
                     carpeta.register(eventos, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE);

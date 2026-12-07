@@ -12,6 +12,15 @@ powershell -NoProfile -File .\scripts\iniciar-vista-h3.ps1
 
 Cuando la consola indique que está disponible, abrir [http://127.0.0.1:8187/login.html](http://127.0.0.1:8187/login.html). Los dos usuarios sintéticos usan la contraseña `Demo-Nexo-H3-2026!`.
 
+Para una ejecución independiente con puerto dinámico, generar un identificador hexadecimal de 32 caracteres:
+
+```powershell
+$run = [guid]::NewGuid().ToString('N')
+.\scripts\iniciar-vista-h3.ps1 -Port 0 -RunId $run
+```
+
+La línea `NEXO_PREVIEW_READY` informa identificador, PID y puerto efectivo. Antes de conectar, verificar que coinciden con esta ejecución y con el PID propietario del listener `127.0.0.1` mediante `Get-NetTCPConnection`. Detener desde otra terminal con `.\scripts\detener-vista-h3.ps1 -RunId <identificador>`; no utilizar la señal de otra instancia.
+
 | Usuario | Permisos |
 |---|---|
 | `nexo-demo-admin` | Puede registrar cobros tardíos, corregir cobertura y anular pagos. |
