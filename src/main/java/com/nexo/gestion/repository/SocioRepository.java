@@ -385,7 +385,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             FROM socio s
             INNER JOIN membresias_activas ma ON ma.dni_socio = s.dni
             WHERE :q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q
-            ORDER BY ma.fecha_hasta ASC NULLS LAST, LOWER(s.nombre) ASC
+            ORDER BY ma.fecha_hasta ASC NULLS LAST, s.dni ASC
             LIMIT :limit OFFSET :offset
             """, nativeQuery = true)
     java.util.List<Socio> buscarSociosActivosNative(
@@ -422,7 +422,7 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             WHERE ma.id_sm IS NULL
               AND :hoy > um.fecha_hasta
               AND (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
-            ORDER BY um.fecha_hasta DESC, LOWER(s.nombre) ASC
+            ORDER BY um.fecha_hasta DESC, s.dni ASC
             LIMIT :limit OFFSET :offset
             """, nativeQuery = true)
     java.util.List<Socio> buscarSociosVencidosNative(
@@ -431,6 +431,22 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             @Param("offset") int offset,
             LocalDate hoy
     );
+
+    @Query(value = """
+            SELECT s.* FROM socio s
+            WHERE (:q IS NULL OR LOWER(s.nombre) LIKE :q OR s.dni LIKE :q)
+              AND EXISTS (SELECT 1 FROM socio_membresia sm WHERE sm.dni_socio = s.dni
+                          AND sm.activo = true AND sm.fecha_inicio > :hoy)
+              AND NOT EXISTS (SELECT 1 FROM socio_membresia sm WHERE sm.dni_socio = s.dni
+                              AND sm.activo = true AND sm.fecha_inicio <= :hoy
+                              AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy))
+            ORDER BY (SELECT MIN(sm.fecha_inicio) FROM socio_membresia sm
+                      WHERE sm.dni_socio = s.dni AND sm.activo = true AND sm.fecha_inicio > :hoy),
+                     s.dni ASC
+            LIMIT :limit OFFSET :offset
+            """, nativeQuery = true)
+    java.util.List<Socio> buscarSociosFuturosNative(@Param("q") String q, @Param("limit") int limit,
+            @Param("offset") int offset, @Param("hoy") LocalDate hoy);
 
     // Búsqueda de socios SIN MEMBRESÍA ordenados alfabéticamente
     @Query(value = """

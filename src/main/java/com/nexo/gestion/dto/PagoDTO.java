@@ -20,8 +20,16 @@ public record PagoDTO(
         List<DetallePagoDTO> detalles,
         String dniSocio,
         String nombreSocio,
-        Instant registradoEn
+        Instant registradoEn,
+        Integer idMedioPago,
+        String medioPagoNombreActual,
+        Integer idDescuento,
+        String referenciaCobro
 ) {
+    public PagoDTO(Integer idPago, EstadoPago estado, LocalDate fecha, BigDecimal monto,
+                   List<DetallePagoDTO> detalles, String dniSocio, String nombreSocio, Instant registradoEn) {
+        this(idPago, estado, fecha, monto, detalles, dniSocio, nombreSocio, registradoEn, null, null, null, null);
+    }
     public PagoDTO(Integer idPago, EstadoPago estado, LocalDate fecha, BigDecimal monto,
                    List<DetallePagoDTO> detalles, String dniSocio, String nombreSocio) {
         this(idPago, estado, fecha, monto, detalles, dniSocio, nombreSocio, null);

@@ -27,6 +27,7 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
     String FILTRO_REGISTRO = """
             FROM asistencia a JOIN socio s ON s.dni = a.dni
             WHERE (cast(:q as text) IS NULL OR lower(s.nombre) LIKE :q OR s.dni LIKE :q)
+              AND (cast(:dniExacto as text) IS NULL OR a.dni = :dniExacto)
               AND a.fecha_hora >= (cast(:desde as timestamp) AT TIME ZONE 'America/Argentina/Buenos_Aires')
               AND a.fecha_hora < (cast(:hastaExclusivo as timestamp) AT TIME ZONE 'America/Argentina/Buenos_Aires')
             """;
@@ -46,6 +47,7 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
             countQuery = "SELECT COUNT(*) " + FILTRO_REGISTRO, nativeQuery = true)
     org.springframework.data.domain.Page<FilaRegistro> buscarAsistenciasPaginadas(
             @Param("q") String q,
+            @Param("dniExacto") String dniExacto,
             @Param("desde") LocalDate desde,
             @Param("hastaExclusivo") LocalDate hastaExclusivo,
             org.springframework.data.domain.Pageable pageable

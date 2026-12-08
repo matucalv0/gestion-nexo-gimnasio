@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -44,7 +45,8 @@ public final class CoberturaTemporal {
     }
 
     public record Resumen(long diasPeriodoActual, long diasContinuos,
-                          LocalDate finContinuo, LocalDate proximoInicio, Periodo origenFinContinuo) {}
+                          LocalDate finContinuo, LocalDate proximoInicio, Periodo origenFinContinuo,
+                          List<Periodo> extensiones) {}
 
     public static LocalDate fin(LocalDate inicio, int duracionDias) {
         Objects.requireNonNull(inicio, "inicio");
@@ -63,21 +65,23 @@ public final class CoberturaTemporal {
         List<Periodo> actuales = ordenados.stream()
                 .filter(p -> !p.inicio().isAfter(hoy) && !p.fin().isBefore(hoy)).toList();
         if (actuales.isEmpty()) {
-            return new Resumen(0, 0, null, proximo, null);
+            return new Resumen(0, 0, null, proximo, null, List.of());
         }
         // En lecturas heredadas, mostrar el período que vence más tarde.
         Periodo origen = actuales.stream().max(Comparator.comparing(Periodo::fin)).orElseThrow();
         LocalDate finActual = origen.fin();
         LocalDate finContinuo = finActual;
+        var extensiones = new ArrayList<Periodo>();
         for (Periodo periodo : ordenados) {
             if (periodo.fin().isBefore(hoy)) continue;
             if (periodo.inicio().isAfter(finContinuo.plusDays(1))) break;
             if (periodo.fin().isAfter(finContinuo)) {
                 finContinuo = periodo.fin();
                 origen = periodo;
+                extensiones.add(periodo);
             }
         }
         return new Resumen(ChronoUnit.DAYS.between(hoy, finActual) + 1,
-                ChronoUnit.DAYS.between(hoy, finContinuo) + 1, finContinuo, proximo, origen);
+                ChronoUnit.DAYS.between(hoy, finContinuo) + 1, finContinuo, proximo, origen, List.copyOf(extensiones));
     }
 }

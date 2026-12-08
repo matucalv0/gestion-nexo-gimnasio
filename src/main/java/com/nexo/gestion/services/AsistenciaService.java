@@ -70,6 +70,11 @@ public class AsistenciaService {
 
     public PageResponseDTO<AsistenciaDTO> buscarAsistenciasPaginadas(int page, int size, LocalDate desde,
             LocalDate hasta, String q) {
+        return buscarAsistenciasPaginadas(page, size, desde, hasta, q, null);
+    }
+
+    public PageResponseDTO<AsistenciaDTO> buscarAsistenciasPaginadas(int page, int size, LocalDate desde,
+            LocalDate hasta, String q, String dniExacto) {
         // Defaults: últimos 30 días si no se especifica
         if (hasta == null) {
             hasta = CoberturaTemporal.hoy();
@@ -88,7 +93,7 @@ public class AsistenciaService {
         org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size);
 
         // La consulta aplica el rango de días comerciales sobre los instantes almacenados.
-        var pageResult = asistenciaRepository.buscarAsistenciasPaginadas(q, desde, hasta.plusDays(1), pageable);
+        var pageResult = asistenciaRepository.buscarAsistenciasPaginadas(q, dniExacto, desde, hasta.plusDays(1), pageable);
 
         List<AsistenciaDTO> content = pageResult.getContent()
                 .stream()

@@ -27,9 +27,12 @@ public class AsistenciaController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate desde,
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate hasta,
-            @RequestParam(required = false) String q
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String dniExacto
     ) {
-        return ResponseEntity.ok(asistenciaService.buscarAsistenciasPaginadas(page, size, desde, hasta, q));
+        return ResponseEntity.ok(dniExacto == null
+                ? asistenciaService.buscarAsistenciasPaginadas(page, size, desde, hasta, q)
+                : asistenciaService.buscarAsistenciasPaginadas(page, size, desde, hasta, q, dniExacto));
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")

@@ -45,6 +45,7 @@ class CoberturaTemporalTest {
         assertEquals(0, resumen.diasContinuos());
         assertNull(resumen.finContinuo());
         assertNull(resumen.origenFinContinuo());
+        assertTrue(resumen.extensiones().isEmpty());
         assertEquals(hoy.plusDays(2), resumen.proximoInicio());
     }
 
@@ -56,6 +57,7 @@ class CoberturaTemporalTest {
         var separado = new CoberturaTemporal.Periodo(hoy.plusDays(12), hoy.plusDays(20));
         var resumen = CoberturaTemporal.resumir(hoy, List.of(separado, renovacion, vigente));
         assertSame(renovacion, resumen.origenFinContinuo());
+        assertEquals(List.of(renovacion), resumen.extensiones());
         assertEquals(hoy.plusDays(9), resumen.finContinuo());
     }
 

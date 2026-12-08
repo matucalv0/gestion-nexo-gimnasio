@@ -120,7 +120,11 @@ public class PagoService {
                 detalleDTO,
                 dniSocio,
                 nombreSocio,
-                pago.getRegistradoEn());
+                pago.getRegistradoEn(),
+                pago.getMedioPago() == null ? null : pago.getMedioPago().getIdMedioPago(),
+                pago.getMedioPago() == null ? null : pago.getMedioPago().getNombre(),
+                pago.getDescuento() == null ? null : pago.getDescuento().getIdDescuento(),
+                pago.getReferenciaCobro());
     }
 
     private DetallePagoCreateDTO detalleMembresia(PagoCreateDTO dto) {

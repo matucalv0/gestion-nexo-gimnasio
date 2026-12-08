@@ -53,7 +53,8 @@ public class SocioService {
     }
 
     private record Vigencia(SocioMembresia actual, Integer dias, Integer diasContinuos, LocalDate finContinuo,
-                            LocalDate ultimoFinVencido, List<SocioMembresia> futuras) {}
+                            LocalDate ultimoFinVencido, List<SocioMembresia> futuras, List<Integer> extensiones,
+                            List<Integer> independientes) {}
 
     private Vigencia vigencia(List<SocioMembresia> periodos, LocalDate hoy) {
         var actuales = periodos.stream().filter(p -> p.getFechaInicio() != null && !p.getFechaInicio().isAfter(hoy))
@@ -70,9 +71,22 @@ public class SocioService {
         boolean sinFin = actual != null && actual.getFechaHasta() == null;
         boolean continuidadSinFin = sinFin || resumen.finContinuo() != null && futuras.stream()
                 .anyMatch(p -> p.getFechaHasta() == null && !p.getFechaInicio().isAfter(resumen.finContinuo().plusDays(1)));
+        var inicioSinFin = resumen.finContinuo() == null ? null : futuras.stream()
+                .filter(p -> p.getFechaHasta() == null && !p.getFechaInicio().isAfter(resumen.finContinuo().plusDays(1)))
+                .map(SocioMembresia::getFechaInicio).min(LocalDate::compareTo).orElse(null);
+        var extensiones = sinFin ? List.<Integer>of() : futuras.stream()
+                .filter(p -> (p.getFechaHasta() != null && !p.getFechaHasta().isBefore(p.getFechaInicio())
+                        && (inicioSinFin == null || p.getFechaInicio().isBefore(inicioSinFin))
+                        && resumen.extensiones().contains(new CoberturaTemporal.Periodo(p.getFechaInicio(), p.getFechaHasta()))
+                        || p.getFechaHasta() == null && resumen.finContinuo() != null
+                        && p.getFechaInicio().equals(inicioSinFin)))
+                .map(SocioMembresia::getIdSm).toList();
+        var independientes = continuidadSinFin ? List.<Integer>of() : futuras.stream()
+                .filter(p -> resumen.finContinuo() == null || p.getFechaInicio().isAfter(resumen.finContinuo().plusDays(1)))
+                .map(SocioMembresia::getIdSm).toList();
         return new Vigencia(actual, sinFin ? null : Math.toIntExact(resumen.diasPeriodoActual()),
                 continuidadSinFin ? null : Math.toIntExact(resumen.diasContinuos()),
-                continuidadSinFin ? null : resumen.finContinuo(), ultimoFinVencido, futuras);
+                continuidadSinFin ? null : resumen.finContinuo(), ultimoFinVencido, futuras, extensiones, independientes);
     }
 
     private Vigencia vigencia(String dni, LocalDate hoy) {
@@ -134,7 +148,8 @@ public class SocioService {
                 actual == null ? null : actual.nombrePlan(),
                 rutinaActiva, vigencia.diasContinuos(), vigencia.finContinuo(),
                 vigencia.futuras().stream().map(p -> convertirASocioMembresiaDTO(p, hoy)).toList(),
-                socio.getVersion(), Objects.toString(socio.getIdentidadCobertura(), null));
+                socio.getVersion(), Objects.toString(socio.getIdentidadCobertura(), null),
+                actual == null ? null : actual.getIdSm(), vigencia.extensiones(), vigencia.independientes());
     }
 
     private SocioDTO convertirASocioDTO(Socio socio) {
@@ -228,7 +243,11 @@ public class SocioService {
                 detalleDTO,
                 dniSocio,
                 nombreSocio,
-                pago.getRegistradoEn());
+                pago.getRegistradoEn(),
+                pago.getMedioPago() == null ? null : pago.getMedioPago().getIdMedioPago(),
+                pago.getMedioPago() == null ? null : pago.getMedioPago().getNombre(),
+                pago.getDescuento() == null ? null : pago.getDescuento().getIdDescuento(),
+                pago.getReferenciaCobro());
     }
 
     @Transactional
@@ -682,8 +701,7 @@ public class SocioService {
             socios = socioRepository.buscarSociosVencidosNative(q, size, page * size, hoy);
             totalElements = totalVencidos;
         } else if ("FUTUROS".equalsIgnoreCase(activo)) {
-            var pageable = org.springframework.data.domain.PageRequest.of(page, size);
-            socios = socioRepository.buscarSociosPaginados(q, "FUTUROS", pageable, hoy).getContent();
+            socios = socioRepository.buscarSociosFuturosNative(q, size, page * size, hoy);
             totalElements = totalFuturos;
         } else if ("SIN_MEMBRESIA".equalsIgnoreCase(activo) || "SIN_MEMBRESIAS".equalsIgnoreCase(activo) || "SIN-MEMBRESIA".equalsIgnoreCase(activo) || "SINMEMBRESIA".equalsIgnoreCase(activo)) {
             socios = socioRepository.buscarSociosSinMembresiaNative(q, size, page * size);
