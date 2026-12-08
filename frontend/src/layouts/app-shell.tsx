@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { Activity, LayoutDashboard, Moon, Sun, Users } from "lucide-react"
+import { LayoutDashboard, Moon, Sun, Users } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,7 +14,7 @@ export function AppShell({ children, page, user, onLogout }: { children: ReactNo
   return <SidebarProvider>
     <Sidebar collapsible="icon">
       <SidebarHeader className="p-4">
-        <SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild size="lg"><a href="#/"><span className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground"><Activity /></span><span className="flex flex-col"><strong className="text-base tracking-tight">nexo</strong><span className="text-xs text-muted-foreground">Gestión de gimnasio</span></span></a></SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+        <SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild size="lg"><a href="#/"><img src="/branding/nexologo.png" alt="NEXO" className="size-9 rounded-md object-contain" /><span className="flex flex-col"><strong className="text-base tracking-tight">NEXO</strong><span className="text-xs text-muted-foreground">Gestión de gimnasio</span></span></a></SidebarMenuButton></SidebarMenuItem></SidebarMenu>
       </SidebarHeader>
       <SidebarContent><SidebarGroup><SidebarGroupLabel>GENERAL</SidebarGroupLabel><SidebarMenu>
         <SidebarMenuItem><SidebarMenuButton asChild isActive={page === "Panel"} tooltip="Panel"><a href="#/"><LayoutDashboard /><span>Panel</span></a></SidebarMenuButton></SidebarMenuItem>

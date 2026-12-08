@@ -2,6 +2,10 @@
 
 ## Project Overview
 
+### Frontend parity
+
+When replacing or extending an existing interface, preserve functional and semantic parity with the previous frontend: inspect its real workflows, permissions, effects, errors, and backend contracts. Explicitly document any deferred capability; never represent a disabled operation as successful or infer business outcomes in the client.
+
 **Nexo** is a production-grade Spring Boot 3.3.5 REST API for gym management, replacing Excel-based operations. Migrates real client data (members, memberships, attendance, payments, finances).
 
 - **Stack**: Java 17, Spring Boot 3.3.5, PostgreSQL 15, Flyway, JWT, Docker
