@@ -32,6 +32,9 @@ class VistaPreviaH3Test {
             assertEquals(14, Flyway.configure().dataSource(sandbox.dataSource()).baselineOnMigrate(true)
                     .baselineVersion("0").load().migrate().migrationsExecuted);
             FixturesRetroactivos.sembrar(sandbox.dataSource(), CoberturaTemporal.hoy());
+            if (Boolean.getBoolean("nexo.preview.r11")) {
+                FixturesR11.sembrar(sandbox.dataSource(), CoberturaTemporal.hoy());
+            }
             sandbox.activate();
             var app = new ExperimentalSpring(FullExperimentalContext.class);
             app.setWebApplicationType(WebApplicationType.SERVLET);
