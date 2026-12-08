@@ -1,6 +1,6 @@
 # Nexo · frontend en integración
 
-La interfaz está aislada del frontend anterior. Esta vista previa es **solo para una instancia sintética protegida**; no configurarla con producción ni con una instancia de procedencia desconocida. No hay escrituras comerciales ni registro de asistencia desde este frontend.
+La interfaz está aislada del frontend anterior. Esta vista previa es **solo para una instancia sintética protegida**; no configurarla con producción ni con una instancia de procedencia desconocida. El registro de asistencia está habilitado; las demás escrituras comerciales no lo están.
 
 ## Iniciar la instancia sintética propia
 
@@ -30,7 +30,7 @@ cd C:\Users\matuc\Dev\worktrees\nexo-shadcn\frontend
 npm ci
 ```
 
-No ejecutar `npm ci` mientras Vite está usando `node_modules` en Windows. El proxy local solo se habilita con un puerto explícito y permite GET y POST de login/logout. No es un control de seguridad de producción.
+No ejecutar `npm ci` mientras Vite está usando `node_modules` en Windows. El proxy local solo se habilita con un puerto explícito y permite GET, POST de login/logout y POST de asistencia por DNI. No es un control de seguridad de producción.
 
 Usuarios sintéticos: `nexo-demo-admin` y `nexo-demo-empleado`; contraseña `Demo-Nexo-H3-2026!`. El login usa la cookie HttpOnly del backend, nunca guarda JWT ni contraseña en almacenamiento del navegador. Al recargar, `GET /auth/me` recupera la identidad y autoridades del contexto de seguridad. El servidor sigue siendo la autoridad de sesión y permisos.
 
@@ -39,6 +39,8 @@ Usuarios sintéticos: `nexo-demo-admin` y `nexo-demo-empleado`; contraseña `Dem
 ## Alcance y validación
 
 Las métricas, asistencia reciente, socios, fichas, membresías y pagos proceden del backend. La búsqueda y filtro de socios se ejecutan en el servidor. El historial de asistencia usa `dniExacto` antes de paginar; la búsqueda `q` anterior mantiene su comportamiento parcial. No se calculan importes, disponibilidad ni cobertura en el cliente.
+
+El registro rápido usa `POST /socios/{dni}/asistencias`, permitido para ADMIN y EMPLEADO. El servidor aplica la regla de una asistencia diaria y decide su atribución; la respuesta de creación no comunica si es válida o pendiente. Ante pérdida de respuesta o error de servidor, el resultado es incierto: consultar el historial antes de repetir. La restricción de duplicado diario no equivale a una clave de idempotencia ni garantiza reconciliar una respuesta perdida.
 
 El listado usa `GET /socios`: activos se ordenan por vencimiento ascendente, vencidos por vencimiento descendente y programados por próximo inicio ascendente, antes de paginar; el DNI es el desempate final. Todos y sin membresía conservan su orden por nombre y DNI.
 

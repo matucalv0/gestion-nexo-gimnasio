@@ -25,11 +25,11 @@ export default defineConfig(({ mode }) => {
   } : {}
   return {
   plugins: [react(), tailwindcss(), {
-    name: "nexo-pilot-read-only",
+    name: "nexo-pilot-operations",
     configureServer(server) {
       server.middlewares.use("/api", (req, res, next) => {
         const path = req.url?.split("?")[0] ?? ""
-        const allowed = req.method === "GET" || (req.method === "POST" && ["/auth/login", "/auth/logout"].includes(path))
+        const allowed = req.method === "GET" || (req.method === "POST" && ([ "/auth/login", "/auth/logout" ].includes(path) || /^\/socios\/\d{7,8}\/asistencias$/.test(path)))
         if (!allowed || !port) {
           res.statusCode = allowed ? 503 : 405
           res.end()

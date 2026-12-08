@@ -34,6 +34,14 @@ class VistaPreviaH3Test {
             FixturesRetroactivos.sembrar(sandbox.dataSource(), CoberturaTemporal.hoy());
             if (Boolean.getBoolean("nexo.preview.r11")) {
                 FixturesR11.sembrar(sandbox.dataSource(), CoberturaTemporal.hoy());
+                FixturesRetroactivos.sql(sandbox.dataSource(), """
+                        INSERT INTO socio(dni,nombre,telefono,email,fecha_nacimiento,activo)
+                        VALUES ('98000057','Socio sintético cupo agotado','0000000057','cupo@example.invalid',DATE '2000-01-01',true);
+                        INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                        VALUES ('98000057',9701,DATE '%1$s'-1,DATE '%1$s',18000,true);
+                        INSERT INTO asistencia(dni,fecha_hora,estado_asistencia)
+                        VALUES ('98000057',(DATE '%1$s'-1 + TIME '10:00') AT TIME ZONE 'America/Argentina/Buenos_Aires','VALIDA');
+                        """.formatted(CoberturaTemporal.hoy()));
             }
             sandbox.activate();
             var app = new ExperimentalSpring(FullExperimentalContext.class);
