@@ -4,7 +4,7 @@ import { Alerta } from "../ui/alerta.js";
 import { renderTabla } from "../ui/tabla.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
 import { fechaComercialISO, formatDate } from "../utils/date-utils.js";
-import { ajustarFechaPersonalizada, crearVistaPreviaCobertura, formatImporte, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura } from "../utils/pago-cobertura.js";
+import { ajustarFechaPersonalizada, crearVistaPreviaCobertura, formatImporte, modalidadPredeterminada, permiteCoberturaAnterior, recuperarPagosPendientes, registrarPagoConCobertura } from "../utils/pago-cobertura.js";
 
 checkAuth();
 
@@ -17,6 +17,7 @@ let socioSeleccionado = null;
 let isSubmitting = false;
 let montada = false;
 let vistaPrevia;
+let coberturaAnteriorHabilitada = false;
 
 /* ================== INIT ================== */
 export async function init() {
@@ -33,6 +34,8 @@ export async function init() {
     });
   });
   await recuperarPagosPendientes("pago", authFetch, Alerta, panel);
+  if (!montada) return;
+  coberturaAnteriorHabilitada = await permiteCoberturaAnterior(authFetch);
   if (!montada) return;
   // Cargar datos en paralelo para mayor velocidad
   await Promise.all([
@@ -607,12 +610,17 @@ function actualizarResumenCobro() {
   const fecha = document.getElementById("fechaCobro").value;
   document.getElementById("resumenFechaCobro").textContent = registroTardioActivo()
     ? `Fecha del cobro: ${fecha ? formatDate(fecha) : "por indicar"}`
-    : "Fecha del cobro: hoy (Argentina)";
+    : "Fecha del cobro: hoy";
 }
 
 function actualizarImpacto() {
   actualizarResumenCobro();
   const comando = armarComando();
+  if (!registroTardioActivo() && !coberturaAnteriorHabilitada && comando.fechaInicioMembresia
+      && comando.fechaInicioMembresia < fechaComercialISO()) {
+    vistaPrevia.actualizar(null);
+    return;
+  }
   const lista = comando.detalles.length && comando.idMedioPago && comando.dniEmpleado &&
     (!comando.modalidadInicio || comando.dniSocio &&
      (comando.modalidadInicio !== "PERSONALIZADA" || comando.fechaInicioMembresia)) &&
@@ -717,6 +725,7 @@ function actualizarVisibilidadFechaInicio() {
   campos.hidden = !registroTardioActivo();
   campos.querySelectorAll("input, textarea").forEach(campo => { campo.disabled = campos.hidden; });
   document.getElementById("descuento").disabled = registroTardioActivo() || !tieneMembresia;
+  document.getElementById("fechaCustom").min = registroTardioActivo() || coberturaAnteriorHabilitada ? "" : fechaComercialISO();
   ajustarFechaPersonalizada(mostrar ? document.getElementById("modalidadPago").value : null,
     document.getElementById("fechaCustom"));
   actualizarImpacto();

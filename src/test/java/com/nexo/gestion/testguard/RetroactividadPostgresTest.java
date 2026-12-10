@@ -32,6 +32,266 @@ class RetroactividadPostgresTest {
     private static final String PREVIA = "/pagos/vista-previa-cobertura";
 
     @Test
+    void continuarVencidaRespetaInterruptorReplayYModalidadHoy() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            sandbox.initializeMarker();
+            var ds = sandbox.dataSource();
+            Flyway.configure().dataSource(ds).baselineOnMigrate(true).baselineVersion("0").load().migrate();
+            var hoy = CoberturaTemporal.hoy();
+            sembrar(ds, hoy);
+            sql(ds, """
+                    INSERT INTO socio_membresia(dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES ('97000002',9701,DATE '%1$s'-40,DATE '%1$s'-11,18000,true),
+                           ('97000006',9701,DATE '%1$s'-40,DATE '%1$s'-11,18000,true)
+                    """.formatted(hoy));
+            var comando = pago(COMBINADO, hoy.minusDays(1), hoy.minusDays(10));
+            comando.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro", "fechaInicioMembresia"));
+            comando.put("modalidadInicio", "CONTINUAR").put("idempotencyKey", "continuar-vencida");
+            JsonNode creado;
+            try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox, true)) {
+                usuarios(contexto);
+                var api = new Api(MockMvcBuilders.webAppContextSetup(contexto).apply(springSecurity()).build(),
+                        cookie(contexto, ADMIN), cookie(contexto, EMPLEADO));
+                var vista = api.enviar(PREVIA, comando, api.empleado(), 200);
+                assertEquals(hoy.minusDays(10).toString(), vista.path("inicio").asText());
+                comando.put("confirmacionImpacto", vista.path("token").asText());
+                creado = api.enviar("/pagos", comando, api.empleado(), 201);
+                assertEquals(1, numero(ds, "SELECT count(*) FROM pago WHERE idempotency_key='continuar-vencida' AND command_fingerprint LIKE 'v4:%'"));
+                assertEquals(1, numero(ds, """
+                        SELECT count(*) FROM pago p JOIN detalle_pago d USING(id_pago)
+                        JOIN socio_membresia nuevo USING(id_sm)
+                        JOIN socio_membresia anterior ON anterior.id_sm=nuevo.id_predecesor
+                        WHERE p.idempotency_key='continuar-vencida' AND anterior.fecha_hasta=DATE '%s'-11
+                        """.formatted(hoy)));
+                var desdeHoy = comando.deepCopy().put("dniSocio", TRANSACCION).put("modalidadInicio", "HOY")
+                        .put("idempotencyKey", "desde-hoy-vencida");
+                desdeHoy.remove("confirmacionImpacto");
+                assertEquals(hoy.toString(), api.enviar(PREVIA, desdeHoy, api.empleado(), 200).path("inicio").asText());
+            }
+            try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox, false)) {
+                var api = new Api(MockMvcBuilders.webAppContextSetup(contexto).apply(springSecurity()).build(),
+                        cookie(contexto, ADMIN), cookie(contexto, EMPLEADO));
+                assertEquals(creado, api.enviar("/pagos", comando, api.empleado(), 201));
+                var nueva = comando.deepCopy().put("dniSocio", TRANSACCION).put("idempotencyKey", "continuar-disabled");
+                nueva.remove("confirmacionImpacto");
+                api.enviar(PREVIA, nueva, api.empleado(), 409);
+                api.enviar("/pagos", nueva, api.empleado(), 409);
+                assertEquals(0, numero(ds, "SELECT count(*) FROM pago WHERE idempotency_key='continuar-disabled'"));
+            }
+        }
+    }
+
+    @Test
+    void intencionesDistintasEsperanPorSocioYNoDuplicanCobertura() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            sandbox.initializeMarker();
+            var ds = sandbox.dataSource();
+            Flyway.configure().dataSource(ds).baselineOnMigrate(true).baselineVersion("0").load().migrate();
+            var hoy = CoberturaTemporal.hoy();
+            sembrar(ds, hoy);
+            try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox, true)) {
+                usuarios(contexto);
+                var api = new Api(MockMvcBuilders.webAppContextSetup(contexto).apply(springSecurity()).build(),
+                        cookie(contexto, ADMIN), cookie(contexto, EMPLEADO));
+                for (var dni : java.util.List.of(COMBINADO, TRANSACCION, TARDIO)) {
+                    var primero = pago(dni, hoy.minusDays(2), dni.equals(TARDIO) ? hoy : hoy.minusDays(2));
+                    var segundo = pago(dni, hoy.minusDays(1), dni.equals(TRANSACCION) ? hoy : hoy.minusDays(1));
+                    for (var comando : java.util.List.of(primero, segundo)) {
+                        comando.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro"));
+                        comando.put("idempotencyKey", comando == primero ? "primera-" + dni : "segunda-" + dni);
+                        comando.put("confirmacionImpacto", api.enviar(PREVIA, comando, api.empleado(), 200).path("token").asText());
+                    }
+                    var ejecutor = Executors.newFixedThreadPool(2);
+                    try (var bloqueo = ds.getConnection(); var st = bloqueo.createStatement()) {
+                        bloqueo.setAutoCommit(false);
+                        st.execute("SELECT dni FROM socio WHERE dni='" + dni + "' FOR UPDATE");
+                        var a = ejecutor.submit(() -> api.peticion("/pagos", primero, api.empleado()));
+                        esperarBloqueos(ds, 1);
+                        var b = ejecutor.submit(() -> api.peticion("/pagos", segundo, api.empleado()));
+                        esperarBloqueos(ds, 2);
+                        bloqueo.commit();
+                        assertEquals(201, a.get(20, TimeUnit.SECONDS).getResponse().getStatus());
+                        assertEquals(409, b.get(20, TimeUnit.SECONDS).getResponse().getStatus());
+                    } finally {
+                        ejecutor.shutdownNow();
+                    }
+                    assertEquals(1, numero(ds, "SELECT count(*) FROM pago WHERE dni_socio='" + dni + "'"));
+                    assertEquals(1, numero(ds, "SELECT count(*) FROM socio_membresia WHERE dni_socio='" + dni + "' AND activo"));
+                }
+            }
+        }
+    }
+
+    private void esperarBloqueos(DataSource ds, int cantidad) throws Exception {
+        long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < limite) {
+            if (numero(ds, """
+                    SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'
+                    AND query ILIKE 'SELECT identidad_cobertura FROM socio WHERE dni%FOR UPDATE%'
+                    AND cardinality(pg_blocking_pids(pid))>0
+                    """) == cantidad) return;
+            Thread.sleep(30);
+        }
+        fail("No se observaron " + cantidad + " solicitudes bloqueadas");
+    }
+
+    @Test
+    void deshabilitarConservaReplayYReversionDeOperacionesV4() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            sandbox.initializeMarker();
+            var ds = sandbox.dataSource();
+            Flyway.configure().dataSource(ds).baselineOnMigrate(true).baselineVersion("0").load().migrate();
+            var hoy = CoberturaTemporal.hoy();
+            sembrar(ds, hoy);
+            sql(ds, """
+                    INSERT INTO socio_membresia(id_sm,dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES (9790,'97000001',9701,DATE '%1$s'+40,DATE '%1$s'+69,18000,true)
+                    """.formatted(hoy));
+            var independiente = pago(TARDIO, hoy.minusDays(1), hoy.minusDays(7));
+            var dependiente = pago(COMBINADO, hoy.minusDays(1), hoy.minusDays(1));
+            for (var comando : java.util.List.of(independiente, dependiente))
+                comando.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro"));
+            JsonNode primera;
+            JsonNode segunda;
+            try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox, true)) {
+                usuarios(contexto);
+                var api = new Api(MockMvcBuilders.webAppContextSetup(contexto).apply(springSecurity()).build(),
+                        cookie(contexto, ADMIN), cookie(contexto, EMPLEADO));
+                for (var comando : java.util.List.of(independiente, dependiente))
+                    comando.put("confirmacionImpacto", api.enviar(PREVIA, comando, api.admin(), 200).path("token").asText());
+                primera = api.enviar("/pagos", independiente, api.admin(), 201);
+                // La respuesta se pierde: se conserva únicamente el comando confirmado para reintentar.
+                segunda = api.enviar("/pagos", dependiente, api.admin(), 201);
+                var conflicto = independiente.deepCopy().put("idempotencyKey", "superposicion-definitiva");
+                var rechazo = api.enviar("/pagos", conflicto, api.admin(), 409);
+                assertEquals("COBERTURA_RETROACTIVA_SUPERPUESTA_SIN_ESCRITURA", rechazo.path("codigo").asText());
+                assertEquals(0, numero(ds, "SELECT count(*) FROM pago WHERE idempotency_key='superposicion-definitiva'"));
+                var renovacion = JSON.createObjectNode().put("estado", "PAGADO").put("dniSocio", COMBINADO)
+                        .put("idMedioPago", 9701).put("dniEmpleado", "97999999")
+                        .put("modalidadInicio", "CONTINUAR").put("idempotencyKey", "v4-dependiente");
+                renovacion.putArray("detalles").addObject().put("idMembresia", 9701).put("cantidad", 1);
+                renovacion.put("confirmacionImpacto", api.enviar(PREVIA, renovacion, api.admin(), 200).path("token").asText());
+                api.enviar("/pagos", renovacion, api.admin(), 201);
+            }
+            try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox, null)) {
+                var api = new Api(MockMvcBuilders.webAppContextSetup(contexto).apply(springSecurity()).build(),
+                        cookie(contexto, ADMIN), cookie(contexto, EMPLEADO));
+                var capacidades = api.mvc().perform(get("/pagos/capacidades").cookie(api.admin())).andReturn().getResponse();
+                assertFalse(JSON.readTree(capacidades.getContentAsByteArray()).path("coberturaRetroactivaCobroActual").asBoolean());
+                assertEquals(primera, api.enviar("/pagos", independiente, api.admin(), 201));
+                assertEquals(segunda, api.enviar("/pagos", dependiente, api.admin(), 201));
+                api.enviar("/pagos", independiente, api.empleado(), 403);
+                assertFalse(api.enviar("/pagos", independiente.deepCopy().put("fechaInicioMembresia", hoy.minusDays(8).toString()), api.admin(), 409).has("codigo"));
+                assertEquals(200, api.mvc().perform(get("/pagos/" + primera.path("idPago").asInt())
+                        .cookie(api.empleado())).andReturn().getResponse().getStatus());
+                assertEquals(200, api.mvc().perform(get("/finanzas").cookie(api.empleado()))
+                        .andReturn().getResponse().getStatus());
+                var nueva = pago(TRANSACCION, hoy.minusDays(1), hoy.minusDays(3));
+                nueva.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro"));
+                api.enviar(PREVIA, nueva, api.empleado(), 409);
+                api.enviar("/pagos", nueva, api.empleado(), 409);
+                assertEquals(0, numero(ds, "SELECT count(*) FROM pago WHERE dni_socio='" + TRANSACCION + "'"));
+                for (var original : java.util.List.of(primera, segunda)) {
+                    assertEquals(204, api.mvc().perform(patch("/pagos/" + original.path("idPago").asInt() + "/anular")
+                            .cookie(api.admin())).andReturn().getResponse().getStatus());
+                }
+                assertEquals("ANULADO", api.enviar("/pagos", dependiente, api.admin(), 201).path("estado").asText());
+                assertEquals(1, numero(ds, "SELECT count(*) FROM socio_membresia WHERE id_sm=9790 AND activo AND fecha_inicio=DATE '" + hoy + "'+40"));
+                assertEquals(1, numero(ds, """
+                        SELECT count(*) FROM socio_membresia sm JOIN detalle_pago d USING(id_sm)
+                        JOIN pago p USING(id_pago) WHERE p.idempotency_key='v4-dependiente'
+                        AND sm.fecha_inicio=DATE '%s' AND sm.id_predecesor IS NULL AND sm.activo
+                        """.formatted(hoy)));
+                var d9Superpuesta = pago(COMBINADO, hoy.minusDays(2), hoy.minusDays(1))
+                        .put("idempotencyKey", "d9-superpuesta");
+                assertFalse(api.enviar("/pagos", d9Superpuesta, api.admin(), 409).has("codigo"));
+                var tardio = pago(TRANSACCION, hoy.minusDays(2), hoy.minusDays(2));
+                tardio.put("confirmacionImpacto", api.enviar(PREVIA, tardio, api.admin(), 200).path("token").asText());
+                api.enviar("/pagos", tardio, api.admin(), 201);
+                var ordinaria = pago(TRANSACCION, hoy.minusDays(1), null);
+                ordinaria.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro"));
+                ordinaria.put("modalidadInicio", "CONTINUAR").put("idempotencyKey", "ordinaria-switch");
+                ordinaria.put("confirmacionImpacto", api.enviar(PREVIA, ordinaria, api.empleado(), 200).path("token").asText());
+                api.enviar("/pagos", ordinaria, api.empleado(), 201);
+                comprobarCorreccion(ds, api, hoy);
+            }
+        }
+    }
+
+    @Test
+    void cobroActualAdmiteCoberturaAnteriorSinMoverContratos() throws Exception {
+        try (var sandbox = PostgresSandbox.start()) {
+            sandbox.initializeMarker();
+            var ds = sandbox.dataSource();
+            Flyway.configure().dataSource(ds).baselineOnMigrate(true).baselineVersion("0").load().migrate();
+            var hoy = CoberturaTemporal.hoy();
+            sembrar(ds, hoy);
+            sql(ds, """
+                    INSERT INTO socio_membresia(id_sm,dni_socio,id_membresia,fecha_inicio,fecha_hasta,precio,activo)
+                    VALUES (9790,'97000001',9701,DATE '%1$s'+40,DATE '%1$s'+69,18000,true)
+                    """.formatted(hoy));
+            try (var contexto = PagoDuracionPostgresTest.contextoProtegido(sandbox)) {
+                usuarios(contexto);
+                var api = new Api(MockMvcBuilders.webAppContextSetup(contexto).apply(springSecurity()).build(),
+                        cookie(contexto, ADMIN), cookie(contexto, EMPLEADO));
+                String[] socios = {TARDIO, COMBINADO, TRANSACCION, AMBIGUO};
+                int[] offsets = {-7, -1, 0, 40};
+                for (int i = 0; i < socios.length; i++) {
+                    var comando = pago(socios[i], hoy.minusDays(1), hoy.plusDays(offsets[i]));
+                    comando.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro"));
+                    var usuario = i % 2 == 0 ? api.admin() : api.empleado();
+                    var vista = api.enviar(PREVIA, comando, usuario, 200);
+                    assertEquals(hoy.plusDays(offsets[i]).toString(), vista.path("inicio").asText());
+                    assertEquals(hoy.plusDays(offsets[i] + 29).toString(), vista.path("fin").asText());
+                    comando.put("confirmacionImpacto", vista.path("token").asText());
+                    JsonNode creado;
+                    if (i == 0) {
+                        var inicio = new CountDownLatch(1);
+                        var ejecutor = Executors.newFixedThreadPool(2);
+                        try {
+                            var primero = ejecutor.submit(() -> { inicio.await(); return api.enviar("/pagos", comando, usuario, 201); });
+                            var segundo = ejecutor.submit(() -> { inicio.await(); return api.enviar("/pagos", comando, usuario, 201); });
+                            inicio.countDown();
+                            creado = primero.get(18, TimeUnit.SECONDS);
+                            assertEquals(creado.path("idPago"), segundo.get(18, TimeUnit.SECONDS).path("idPago"));
+                        } finally {
+                            ejecutor.shutdownNow();
+                        }
+                    } else {
+                        creado = api.enviar("/pagos", comando, usuario, 201);
+                    }
+                    assertEquals(hoy.toString(), creado.path("fecha").asText());
+                    assertEquals(creado.path("idPago"), api.enviar("/pagos", comando, usuario, 201).path("idPago"));
+                    assertEquals(1, numero(ds, "SELECT count(*) FROM pago WHERE id_pago=" + creado.path("idPago").asInt()
+                            + " AND fecha=DATE '" + hoy + "' AND monto=18000"));
+                    var respuestaFinanzas = api.mvc().perform(get("/finanzas").param("desde", hoy.toString())
+                            .param("hasta", hoy.toString()).cookie(api.admin())).andReturn().getResponse();
+                    assertEquals(200, respuestaFinanzas.getStatus());
+                    var movimientos = JSON.readTree(respuestaFinanzas.getContentAsByteArray()).path("content");
+                    assertTrue(java.util.stream.StreamSupport.stream(movimientos.spliterator(), false)
+                            .anyMatch(m -> m.path("idReferencia").asInt() == creado.path("idPago").asInt()
+                                    && m.path("fecha").asText().startsWith(hoy.toString())));
+                    if (i == 1) {
+                        assertEquals(1, numero(ds, "SELECT count(*) FROM asistencia WHERE dni='" + COMBINADO
+                                + "' AND estado_asistencia='VALIDA' AND id_sm IS NOT NULL"));
+                        assertEquals(204, api.mvc().perform(patch("/pagos/" + creado.path("idPago").asInt()
+                                + "/anular").cookie(api.admin())).andReturn().getResponse().getStatus());
+                        assertEquals(1, numero(ds, "SELECT count(*) FROM asistencia WHERE dni='" + COMBINADO
+                                + "' AND estado_asistencia='PENDIENTE'"));
+                    }
+                }
+                var conflicto = pago(CORRECCION, hoy.minusDays(1), hoy.minusDays(7));
+                conflicto.remove(java.util.List.of("fechaCobro", "motivoRegistroTardio", "referenciaCobro"));
+                api.enviar(PREVIA, conflicto, api.empleado(), 409);
+                assertEquals(1, numero(ds, "SELECT count(*) FROM socio_membresia WHERE id_sm=9790 AND activo"
+                        + " AND fecha_inicio=DATE '" + hoy + "'+40 AND fecha_hasta=DATE '" + hoy + "'+69"));
+                assertEquals(1, numero(ds, "SELECT count(*) FROM socio_membresia WHERE id_sm=9703 AND fecha_inicio=DATE '"
+                        + hoy + "'+5 AND fecha_hasta=DATE '" + hoy + "'+34"));
+            }
+        }
+    }
+
+    @Test
     void anulacionDeAltaRetroactivaReconstruyeRenovacionPosterior() throws Exception {
         try (var sandbox = PostgresSandbox.start()) {
             sandbox.initializeMarker();

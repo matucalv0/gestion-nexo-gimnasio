@@ -55,6 +55,10 @@ final class FinancialCommandIdentity {
         });
     }
 
+    static String pagoCoberturaAnterior(PagoCreateDTO dto) {
+        return "v4:" + paymentV2(dto).substring(3);
+    }
+
     static String pagoTardio(PagoCreateDTO dto, boolean incluirConfirmacion) {
         return hash("v3", out -> {
             field(out, payment(dto));

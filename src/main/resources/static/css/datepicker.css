@@ -1,0 +1,27 @@
+.nexo-fecha { position: relative; display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; }
+.nexo-fecha:has(.form-input), .nexo-fecha:has(.w-full) { width: 100%; }
+#app-content .nexo-fecha:has(> .form-input) { margin-bottom: 16px; }
+#app-content .nexo-fecha > .form-input { margin-bottom: 0; }
+.nexo-fecha[hidden] { display: none !important; }
+.nexo-fecha input[type="date"] { min-width: 0; padding-right: 2.35rem; }
+.nexo-fecha input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0; pointer-events: none; }
+.nexo-fecha-boton { position: absolute; top: 50%; right: .45rem; transform: translateY(-50%); display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border: 0; border-radius: .45rem; background: transparent; color: #a1a1aa; cursor: pointer; }
+.nexo-fecha-boton:hover, .nexo-fecha-boton:focus-visible { color: #fb923c; background: #30241e; outline: 2px solid #fb923c; outline-offset: 1px; }
+.nexo-fecha-boton:disabled { opacity: .4; cursor: not-allowed; }
+.nexo-fecha-boton svg { width: 1.1rem; height: 1.1rem; }
+.nexo-calendario { position: fixed; z-index: 10000; max-height: calc(100vh - 16px); overflow-y: auto; padding: .9rem; border: 1px solid #3f3f46; border-radius: .9rem; background: #18181b; box-shadow: 0 18px 55px #000a; color: #f4f4f5; font-family: inherit; font-size: .875rem; }
+.nexo-calendario-cabecera { display: flex; align-items: center; gap: .35rem; margin-bottom: .7rem; }
+.nexo-calendario button, .nexo-calendario select, .nexo-calendario input { color: inherit; font: inherit; }
+.nexo-calendario-cabecera button { width: 2rem; height: 2rem; font-size: 1.5rem; }
+.nexo-calendario-cabecera select, .nexo-calendario-cabecera input { min-width: 0; padding: .3rem; border: 1px solid #3f3f46; border-radius: .4rem; background: #27272a; }
+.nexo-calendario-cabecera select { flex: 1; }
+.nexo-calendario-cabecera input { width: 5rem; }
+.nexo-calendario-grilla { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .2rem; text-align: center; }
+.nexo-calendario-dia-semana { color: #a1a1aa; font-size: .7rem; padding: .35rem 0; }
+.nexo-calendario-grilla button { aspect-ratio: 1; border-radius: .5rem; }
+.nexo-calendario button:hover:not(:disabled), .nexo-calendario button:focus-visible { background: #3f3f46; outline: 2px solid #fb923c; }
+.nexo-calendario button:disabled { opacity: .25; cursor: not-allowed; }
+.nexo-calendario-grilla .hoy { box-shadow: inset 0 0 0 1px #fb923c; }
+.nexo-calendario-grilla .seleccionado { background: #f97316; color: #18181b; font-weight: 700; }
+.nexo-calendario-acciones { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .7rem; border-top: 1px solid #3f3f46; padding-top: .6rem; }
+.nexo-calendario-acciones button { padding: .35rem .65rem; border-radius: .4rem; }

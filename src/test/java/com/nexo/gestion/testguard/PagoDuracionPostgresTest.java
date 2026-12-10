@@ -93,16 +93,23 @@ class PagoDuracionPostgresTest {
     }
 
     static GenericWebApplicationContext contextoProtegido(PostgresSandbox sandbox) {
-        sandbox.activate();
+        return contextoProtegido(sandbox, true);
+    }
+
+    static GenericWebApplicationContext contextoProtegido(PostgresSandbox sandbox, Boolean habilitado) {
+        if (PostgresSandbox.current() != sandbox) sandbox.activate();
         var app = new ExperimentalSpring(FullExperimentalContext.class);
         app.setWebApplicationType(WebApplicationType.SERVLET);
         app.setApplicationContextFactory(type -> new GenericWebApplicationContext());
         app.addInitializers(context -> {
             ((GenericWebApplicationContext) context).setServletContext(new MockServletContext());
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("nexo-experimental",
-                    Map.of("spring.jpa.hibernate.ddl-auto", "validate", "spring.flyway.enabled", "false",
+            var propiedades = new java.util.HashMap<String, Object>(Map.of("spring.jpa.hibernate.ddl-auto", "validate", "spring.flyway.enabled", "false",
                             "spring.sql.init.mode", "never", "spring.devtools.restart.enabled", "false",
-                            "spring.jpa.show-sql", "false")));
+                            "spring.jpa.show-sql", "false"));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("nexo-experimental", propiedades));
+            if (habilitado != null) context.getEnvironment().getPropertySources().addFirst(
+                    new org.springframework.core.env.SystemEnvironmentPropertySource("nexo-feature-env",
+                            Map.of("NEXO_COBERTURA_RETROACTIVA_COBRO_ACTUAL", habilitado.toString())));
         });
         return (GenericWebApplicationContext) app.run();
     }

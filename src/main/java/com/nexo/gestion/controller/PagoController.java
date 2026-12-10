@@ -35,6 +35,13 @@ public class PagoController {
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")
+    @GetMapping("/capacidades")
+    public java.util.Map<String, Boolean> capacidades() {
+        return java.util.Map.of("coberturaRetroactivaCobroActual",
+                pagoService.coberturaRetroactivaCobroActualHabilitada());
+    }
+
+    @PreAuthorize("hasAnyRole('ADMIN','EMPLEADO')")
     @GetMapping
     public ResponseEntity<PageResponseDTO<PagoDTO>> mostrarPagos(
             @RequestParam(defaultValue = "0") int page,

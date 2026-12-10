@@ -5,7 +5,7 @@ import { confirmarAccion } from "../ui/confirmacion.js";
 import { fechaComercialISO, formatDate } from "../utils/date-utils.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
 import { createFinancialIntent, completeFinancialIntent, pendingFinancialIntents } from "../utils/financial-intent.js";
-import { ajustarFechaPersonalizada, crearVistaPreviaCobertura, formatImporte, mensajeReversion, modalidadPredeterminada, recuperarPagosPendientes, registrarPagoConCobertura, textoParaAlerta, textoReversion } from "../utils/pago-cobertura.js";
+import { ajustarFechaPersonalizada, crearVistaPreviaCobertura, formatImporte, mensajeReversion, modalidadPredeterminada, permiteCoberturaAnterior, recuperarPagosPendientes, registrarPagoConCobertura, textoParaAlerta, textoReversion } from "../utils/pago-cobertura.js";
 
 checkAuth();
 const API_URL = "/socios";
@@ -40,6 +40,7 @@ let _currentDni = null;
 let vistaRenovacion;
 let datosRenovacion;
 let filtroMembresias;
+let coberturaAnteriorHabilitada = false;
 
 export async function init() {
   const params = getRouteParams();
@@ -56,6 +57,9 @@ export async function init() {
   vistaRenovacion = crearVistaPreviaCobertura(document.getElementById("impactoRenovacion"), authFetch);
   await recuperarPagosPendientes(`renovacion.${dni}`, authFetch, Alerta, document.getElementById("impactoRenovacion"));
   if (_currentDni !== dni) return;
+  coberturaAnteriorHabilitada = await permiteCoberturaAnterior(authFetch);
+  if (_currentDni !== dni) return;
+  document.getElementById("fechaRenovacion").min = coberturaAnteriorHabilitada ? "" : fechaComercialISO();
   mostrarCorreccionesPendientes(dni);
 
   // Botones
@@ -152,6 +156,7 @@ function comandoRenovacion() {
   const modalidadInicio = document.getElementById("modalidadRenovacion").value;
   const fechaInicioMembresia = modalidadInicio === "PERSONALIZADA" ? document.getElementById("fechaRenovacion").value : null;
   if (modalidadInicio === "PERSONALIZADA" && !fechaInicioMembresia) return null;
+  if (!coberturaAnteriorHabilitada && fechaInicioMembresia && fechaInicioMembresia < fechaComercialISO()) return null;
   return {
     estado: "PAGADO",
     dniSocio: _currentDni,

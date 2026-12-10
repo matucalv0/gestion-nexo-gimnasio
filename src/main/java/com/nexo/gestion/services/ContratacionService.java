@@ -33,25 +33,37 @@ class ContratacionService {
                      SocioMembresia predecesor) {}
 
     Propuesta preparar(PagoCreateDTO comando, long identidad, Membresia plan, LocalDate hoy) {
-        return preparar(comando, identidad, plan, hoy, null);
+        return preparar(comando, identidad, plan, hoy, null, false);
     }
 
-    Propuesta preparar(PagoCreateDTO comando, long identidad, Membresia plan, LocalDate hoy, String actorRegistroTardio) {
+    Propuesta preparar(PagoCreateDTO comando, long identidad, Membresia plan, LocalDate hoy,
+                       String actorRegistroTardio, boolean coberturaAnteriorHabilitada) {
         LocalDate solicitada = comando.getFechaInicioMembresia();
         ModalidadInicio modalidad = comando.getModalidadInicio();
         if (modalidad == null) modalidad = solicitada == null ? ModalidadInicio.CONTINUAR : ModalidadInicio.PERSONALIZADA;
         if ((modalidad == ModalidadInicio.PERSONALIZADA) != (solicitada != null)) {
             throw new IllegalStateException("La fecha solo corresponde a la modalidad PERSONALIZADA y es obligatoria en ella");
         }
-        boolean inicioRetroactivo = solicitada != null && solicitada.isBefore(hoy);
-        if (inicioRetroactivo && actorRegistroTardio == null) {
-            throw new IllegalStateException("No se admiten contrataciones retroactivas");
-        }
         if (plan.getDuracionDias() == null || plan.getDuracionDias() <= 0) {
             throw new IllegalStateException("El plan no tiene una duración válida");
         }
         var historial = contratos.findBySocioDniOrderByFechaInicioAsc(comando.getDniSocio()).stream()
                 .sorted(Comparator.comparing(SocioMembresia::getIdSm)).toList();
+        SocioMembresia predecesorVencido = null;
+        if (comando.getModalidadInicio() == ModalidadInicio.CONTINUAR && actorRegistroTardio == null
+                && historial.stream().noneMatch(p -> p.isActivo() && p.getFechaInicio() != null
+                        && !p.getFechaInicio().isAfter(hoy)
+                        && (p.getFechaHasta() == null || !p.getFechaHasta().isBefore(hoy)))) {
+            predecesorVencido = historial.stream().filter(SocioMembresia::isActivo)
+                    .filter(p -> p.getFechaHasta() != null && p.getFechaHasta().isBefore(hoy))
+                    .max(Comparator.comparing(SocioMembresia::getFechaHasta)
+                            .thenComparing(SocioMembresia::getIdSm)).orElse(null);
+            if (predecesorVencido != null) solicitada = predecesorVencido.getFechaHasta().plusDays(1);
+        }
+        boolean inicioRetroactivo = solicitada != null && solicitada.isBefore(hoy);
+        if (inicioRetroactivo && actorRegistroTardio == null && !coberturaAnteriorHabilitada) {
+            throw new IllegalStateException("La contratación con cobertura anterior y cobro actual está deshabilitada");
+        }
         if (inicioRetroactivo) {
             var fin = CoberturaTemporal.fin(solicitada, plan.getDuracionDias());
             var periodo = new CoberturaTemporal.Periodo(solicitada, fin);
@@ -63,9 +75,12 @@ class ContratacionService {
                     FinancialCommandIdentity.pagoTardio(comando, false), hoy, solicitada, fin,
                     plan.getNombre(), plan.getPrecioSugerido(), plan.getTipoMembresia(),
                     condiciones.cupoSemanal(), atribuciones.huella());
+            if (predecesorVencido != null) {
+                token = FinancialCommandIdentity.impacto("continuacion-vencida", token, predecesorVencido.getIdSm());
+            }
             var vista = new ImpactoCoberturaDTO(solicitada, fin, List.of(), token, plan.getNombre(), null,
                     atribuciones.pendientes().size());
-            return new Propuesta(plan, modalidad, vista, historial, atribuciones, null);
+            return new Propuesta(plan, modalidad, vista, historial, atribuciones, predecesorVencido);
         }
         var periodos = historial.stream()
                 .filter(SocioMembresia::isActivo)
@@ -91,11 +106,12 @@ class ContratacionService {
             return rango;
         }).toList();
         var resumen = CoberturaTemporal.resumir(hoy, rangos);
-        var predecesor = modalidad == ModalidadInicio.CONTINUAR ? origenes.get(resumen.origenFinContinuo()) : null;
+        var predecesor = modalidad == ModalidadInicio.CONTINUAR
+                ? (predecesorVencido != null ? predecesorVencido : origenes.get(resumen.origenFinContinuo())) : null;
         LocalDate inicio = switch (modalidad) {
             case HOY -> hoy;
             case PERSONALIZADA -> solicitada;
-            case CONTINUAR -> resumen.finContinuo() == null ? hoy : resumen.finContinuo().plusDays(1);
+            case CONTINUAR -> resumen.finContinuo() == null ? (solicitada == null ? hoy : solicitada) : resumen.finContinuo().plusDays(1);
         };
         LocalDate fin = CoberturaTemporal.fin(inicio, plan.getDuracionDias());
         var cambios = calcularCambios(hoy, inicio, fin, periodos);

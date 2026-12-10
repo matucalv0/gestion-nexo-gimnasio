@@ -30,7 +30,7 @@ class CoberturaRetroactivaService {
                 throw conflicto("No se puede verificar el hueco: hay una membresía con fechas inconsistentes");
             }
             if (!inicio.isAfter(nuevo.fin()) && (fin == null || !fin.isBefore(nuevo.inicio()))) {
-                throw conflicto("El período se superpone con otra membresía. No se moverá ni se recortará otra cobertura");
+                throw new com.nexo.gestion.exceptions.SuperposicionCoberturaException();
             }
             if (objetivo != null && inicio.isBefore(objetivo.getFechaInicio()) != inicio.isBefore(nuevo.inicio())) {
                 throw conflicto("La corrección cambiaría el orden de las membresías abonadas");

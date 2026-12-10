@@ -125,6 +125,17 @@ public class GlobalExceptionHandler {
                 .body(java.util.Map.of("message", ex.getMessage(), "impacto", ex.impacto()));
     }
 
+    @ExceptionHandler(SuperposicionCoberturaException.class)
+    public ResponseEntity<ErrorResponse> manejarSuperposicion(SuperposicionCoberturaException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ErrorResponse(ex.getMessage()));
+    }
+
+    @ExceptionHandler(RechazoDefinitivoCoberturaException.class)
+    public ResponseEntity<?> manejarRechazoDefinitivo(RechazoDefinitivoCoberturaException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Map.of("message", ex.getMessage(), "codigo", "COBERTURA_RETROACTIVA_SUPERPUESTA_SIN_ESCRITURA"));
+    }
+
 
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> manejarViolacionIntegridad(

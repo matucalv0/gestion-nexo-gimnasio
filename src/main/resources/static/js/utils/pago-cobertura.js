@@ -3,7 +3,8 @@ import { createFinancialIntent, completeFinancialIntent, offerPendingFinancialIn
 import { confirmarAccion } from "../ui/confirmacion.js";
 
 export function modalidadPredeterminada(socio) {
-  return socio?.tieneMembresiaVigente === false ? "HOY" : "CONTINUAR";
+  return socio?.tieneMembresiaVigente || socio?.ultimaMembresiaVencimiento
+    || socio?.contratacionesFuturas?.length ? "CONTINUAR" : "HOY";
 }
 
 export function ajustarFechaPersonalizada(modalidad, input) {
@@ -121,10 +122,29 @@ async function descartarConfirmacionObsoleta(slot, key, response, panel, alertas
   return error.impacto;
 }
 
+async function descartarSuperposicionDefinitiva(slot, key, response, alertas) {
+  if (response.status !== 409) return false;
+  const error = await response.clone().json().catch(() => null);
+  if (error?.codigo !== "COBERTURA_RETROACTIVA_SUPERPUESTA_SIN_ESCRITURA") return false;
+  completeFinancialIntent(slot, key);
+  alertas.error(textoParaAlerta(error.message || "La cobertura se superpone con otra membresía."));
+  return true;
+}
+
+export async function permiteCoberturaAnterior(transport) {
+  try {
+    const respuesta = await transport("/pagos/capacidades");
+    return respuesta.ok && (await respuesta.json()).coberturaRetroactivaCobroActual === true;
+  } catch {
+    return false;
+  }
+}
+
 export function recuperarPagosPendientes(slot, transport, alertas, panel) {
   const vigente = () => panel?.isConnected;
   return offerPendingFinancialIntents(slot, "/pagos", transport, alertas,
-    (response, key) => descartarConfirmacionObsoleta(slot, key, response, panel, alertas),
+    async (response, key) => await descartarSuperposicionDefinitiva(slot, key, response, alertas)
+      || await descartarConfirmacionObsoleta(slot, key, response, panel, alertas),
     mensaje => vigente() && confirmarAccion({
       titulo: "Pago pendiente de verificar", contenido: mensaje, accion: "Reintentar pago",
     }));
@@ -215,6 +235,7 @@ export async function registrarPagoConCobertura({ slot, comando, transport, aler
       method: "POST", body: JSON.stringify({ ...payload, idempotencyKey: key }),
     });
     if (!respuesta.ok) {
+      if (await descartarSuperposicionDefinitiva(slot, key, respuesta, alertas)) return null;
       const vigente = () => vistaPrevia.vigente(comando);
       const cambio = await descartarConfirmacionObsoleta(slot, key, respuesta, panel, alertas, vigente);
       if (cambio) {

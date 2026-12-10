@@ -1,4 +1,5 @@
 import { checkAuthSync } from './auth/auth.js';
+import { iniciarDatepickers } from './ui/datepicker.js';
 
 /**
  * router.js
@@ -39,6 +40,7 @@ let routeVersion = 0;
 let appContent = null;
 
 export async function initRouter() {
+    iniciarDatepickers();
     appContent = document.getElementById('app-content');
 
     if (!appContent) {

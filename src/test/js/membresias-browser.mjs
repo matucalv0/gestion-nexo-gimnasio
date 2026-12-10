@@ -21,6 +21,7 @@ let intercalar = true;
 let perderCorreccion = true;
 let perderVentaProductos = true;
 let retenerVista = false;
+let capacidadDeshabilitada = false;
 let liberarVista;
 let cola = Promise.resolve();
 
@@ -60,6 +61,9 @@ const server = createServer(async (req, res) => {
       await solicitar({ competidor: true });
     }
     const respuesta = await solicitar({ method: req.method, path: `${ruta}${url.search}`, ...(body && { body }) });
+    if (ruta === "/pagos/capacidades" && capacidadDeshabilitada && respuesta.status === 200) {
+      respuesta.body = JSON.stringify({ coberturaRetroactivaCobroActual: false });
+    }
     if (req.method !== "GET") operaciones.push({ ruta, comando, ...respuesta });
     else lecturas.push([ruta, respuesta.status, ruta.endsWith("/asistencias-disponibles") ? respuesta.body : ""]);
     if (ruta.endsWith("/correccion-cobertura") && respuesta.status === 204 && perderCorreccion) {
@@ -250,6 +254,14 @@ try {
   const ayer = new Date(`${fixture.hoy}T12:00Z`);
   ayer.setUTCDate(ayer.getUTCDate() - 1);
   const fechaAyer = ayer.toISOString().slice(0, 10);
+  capacidadDeshabilitada = true;
+  await pantallaPago("93000006");
+  await elegir("#modalidadPago", "PERSONALIZADA");
+  assert.equal(await evaluar("document.querySelector('#fechaCustom').min"), fixture.hoy);
+  await elegir("#fechaCustom", fechaAyer);
+  assert.equal(await evaluar("document.querySelector('#fechaCustom').validity.rangeUnderflow"), true);
+  await esperar(async () => !(await texto("#impactoPago")).includes("Nueva cobertura"), "no cotizar nueva cobertura anterior deshabilitada");
+  capacidadDeshabilitada = false;
   await cdp("Page.navigate", { url: `${origen}/asistencias.html` });
   const registro = "#tablaAsistenciasBody";
   await esperar(async () => /00:01[\s\S]*Válida/.test(await texto(registro)), "cruce de medianoche argentino, válida");
@@ -275,7 +287,7 @@ try {
   await click('[data-accion="cancelar-pago"]');
   await elegir("#modalidadPago", "PERSONALIZADA");
   await elegir("#fechaCustom", fechaAyer);
-  await esperar(async () => /No se admiten contrataciones retroactivas/.test(await texto("#impactoPago")), "rechazo retroactivo informado antes del pago");
+  await esperar(async () => /asistencia válida que debe conservarse/.test(await texto("#impactoPago")), "conflicto de asistencia válida informado antes del pago");
   await navegar("home");
   await esperar(async () => /Período vigente: 1 día/.test(await texto("#listaPorVencer")), "tablero: día final inclusivo");
   await click("#kpiPorVencerCard");
@@ -333,7 +345,7 @@ try {
   await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   movil = true;
   await pantallaPago(B);
-  assert.equal(await evaluar("document.querySelector('#modalidadPago').value"), "HOY");
+  assert.equal(await evaluar("document.querySelector('#modalidadPago').value"), "CONTINUAR");
   await elegir("#tipoDetalle", "PRODUCTO");
   await elegir("#producto", "9301");
   await click("#btnAgregarDetalle");

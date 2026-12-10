@@ -13,10 +13,6 @@
   <link rel="preload" as="image" href="../assets/nexofondo.jpg">
 
   <!-- Flatpickr Datepicker -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.css">
-  <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-  <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
   <meta name="view-transition" content="same-origin" />
 </head>
 
@@ -79,7 +75,7 @@
               <div class="form-group md:col-span-3 mb-0">
                 <label class="form-label text-sm mb-1" for="fechaNacimiento">Fecha nacimiento <span
                     class="text-red-400">*</span></label>
-                <input id="fechaNacimiento" name="fechaNacimiento" type="text" placeholder="Seleccionar" readonly
+                <input id="fechaNacimiento" name="fechaNacimiento" type="date" placeholder="Seleccionar"
                   class="form-input text-sm py-2 cursor-pointer" />
                 <span class="error text-red-400 text-xs mt-1 ml-1 hidden"></span>
               </div>
@@ -131,21 +127,11 @@
 
   <script type="module" src="../js/pages/registrar-socio.js"></script>
 
-  <!-- Inicializar Flatpickr -->
-  <script>
-    document.addEventListener('DOMContentLoaded', function () {
-      flatpickr('#fechaNacimiento', {
-        locale: 'es',
-        dateFormat: 'Y-m-d',
-        altInput: true,
-        altFormat: 'd/m/Y',
-        maxDate: 'today',
-        defaultDate: null,
-        disableMobile: true,
-        monthSelectorType: 'dropdown',
-        yearRange: [1940, new Date().getFullYear() - 10]
-      });
-    });
+  <script type="module">
+    import { iniciarDatepickers } from "./js/ui/datepicker.js";
+    const hoy = new Date();
+    document.getElementById("fechaNacimiento").max = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,"0")}-${String(hoy.getDate()).padStart(2,"0")}`;
+    iniciarDatepickers();
   </script>
   <script src="../js/ui/sidebar.js"></script>
 </body>

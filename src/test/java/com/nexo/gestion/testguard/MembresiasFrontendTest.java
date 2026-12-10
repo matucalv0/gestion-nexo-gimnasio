@@ -246,6 +246,7 @@ class MembresiasFrontendTest {
                     String path = uri.getPath();
                     boolean permitido = switch (method) {
                         case "GET" -> path.matches("/(membresias|productos|empleados|mediosdepago|descuentos/activos|dashboard|asistencias|socios|actuator/health)")
+                                || path.equals("/pagos/capacidades")
                                 || path.equals("/productos/9301")
                                 || path.matches("/(finanzas|asistencias/estadisticas|pagos/\\d+)(/[a-z-]+)*")
                                  || path.matches("/socios/(9300000[123456](/[a-z-]+)?|9700000[123](/[a-z-]+)?|inactivos|search)")

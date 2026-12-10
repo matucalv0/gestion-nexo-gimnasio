@@ -27,6 +27,20 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class PagoService {
 
+    @org.springframework.beans.factory.annotation.Value("${nexo.cobertura-retroactiva-cobro-actual:false}")
+    private boolean coberturaRetroactivaCobroActual;
+
+    public boolean coberturaRetroactivaCobroActualHabilitada() {
+        return coberturaRetroactivaCobroActual;
+    }
+
+    private void verificarHabilitacion(PagoCreateDTO dto, LocalDate hoy, String actorTardio) {
+        if (actorTardio == null && dto.getFechaInicioMembresia() != null
+                && dto.getFechaInicioMembresia().isBefore(hoy) && !coberturaRetroactivaCobroActual) {
+            throw new IllegalStateException("La contratación con cobertura anterior y cobro actual está deshabilitada");
+        }
+    }
+
     private final PagoRepository pagoRepository;
     private final SocioRepository socioRepository;
     private final EmpleadoRepository empleadoRepository;
@@ -150,7 +164,7 @@ public class PagoService {
         if (actorTardio != null && !Boolean.TRUE.equals(plan.isActivo())) {
             throw new IllegalStateException("El plan debe estar activo para registrar este cobro");
         }
-        return contrataciones.preparar(dto, identidad, plan, hoy, actorTardio);
+        return contrataciones.preparar(dto, identidad, plan, hoy, actorTardio, coberturaRetroactivaCobroActual);
     }
 
     private String actorRegistroTardio(PagoCreateDTO dto) {
@@ -176,6 +190,7 @@ public class PagoService {
         var actorTardio = actorRegistroTardio(dto);
         var hoy = CoberturaTemporal.hoy();
         if (actorTardio != null) validarFechaCobro(dto, hoy);
+        verificarHabilitacion(dto, hoy, actorTardio);
         var detalle = detalleMembresia(dto);
         if (detalle == null) {
             if (actorTardio != null || !esVentaDeProductos(dto) || dto.getModalidadInicio() != null
@@ -275,7 +290,10 @@ public class PagoService {
                 var existente = pagoExistente.get();
                 boolean comandoExtendido = dto.getModalidadInicio() != null || dto.getConfirmacionImpacto() != null;
                 boolean versionDos = existente.getCommandFingerprint() != null && existente.getCommandFingerprint().startsWith("v2:");
+                boolean coberturaAnterior = existente.getCommandFingerprint() != null
+                        && existente.getCommandFingerprint().startsWith("v4:");
                 fingerprint = actorTardio != null ? FinancialCommandIdentity.pagoTardio(dto, true)
+                        : coberturaAnterior ? FinancialCommandIdentity.pagoCoberturaAnterior(dto)
                         : comandoExtendido || versionDos
                         ? FinancialCommandIdentity.paymentV2(dto) : FinancialCommandIdentity.payment(dto);
                 FinancialCommandIdentity.verify(fingerprint, existente.getCommandFingerprint(), actor, existente.getCommandActor());
@@ -301,7 +319,16 @@ public class PagoService {
                     .orElseThrow(() -> new ObjetoNoEncontradoException("Se requiere socio para membresía"));
             hoy = CoberturaTemporal.hoy();
             if (actorTardio != null) validarFechaCobro(dto, hoy);
-            propuesta = preparar(dto, detalleContrato, identidad, hoy, actorTardio, true);
+            verificarHabilitacion(dto, hoy, actorTardio);
+            try {
+                propuesta = preparar(dto, detalleContrato, identidad, hoy, actorTardio, true);
+            } catch (com.nexo.gestion.exceptions.SuperposicionCoberturaException ex) {
+                if (actorTardio == null && (dto.getModalidadInicio() == com.nexo.gestion.dto.ModalidadInicio.CONTINUAR
+                        || dto.getFechaInicioMembresia() != null && dto.getFechaInicioMembresia().isBefore(hoy))) {
+                    throw new com.nexo.gestion.exceptions.RechazoDefinitivoCoberturaException(ex.getMessage());
+                }
+                throw ex;
+            }
         } else {
             hoy = CoberturaTemporal.hoy();
             if (dto.getModalidadInicio() != null || (dto.getConfirmacionImpacto() != null && !ventaProductos)) {
@@ -311,6 +338,9 @@ public class PagoService {
         if (actor != null) {
             fingerprint = actorTardio != null ? FinancialCommandIdentity.pagoTardio(dto, true)
                     : propuesta == null && !ventaProductos ? FinancialCommandIdentity.payment(dto) : FinancialCommandIdentity.paymentV2(dto);
+        }
+        if (actorTardio == null && propuesta != null && propuesta.atribuciones() != null) {
+            fingerprint = FinancialCommandIdentity.pagoCoberturaAnterior(dto);
         }
         Socio socio = dto.getDniSocio() != null ? socioRepository.findById(dto.getDniSocio())
                 .orElseThrow(() -> new ObjetoNoEncontradoException("socio")) : null;
@@ -326,7 +356,7 @@ public class PagoService {
         if (propuesta != null) {
             contrataciones.confirmar(impactoConImporte(propuesta.impacto(), importe,
                             actorTardio == null ? null : propuesta.plan().getPrecioSugerido()),
-                    dto.getConfirmacionImpacto(), actorTardio != null);
+                    dto.getConfirmacionImpacto(), actorTardio != null || propuesta.atribuciones() != null);
         } else if (ventaProductos) {
             contrataciones.confirmar(cotizacionProductos(dto, importe), dto.getConfirmacionImpacto(), true);
         }
@@ -499,11 +529,12 @@ public class PagoService {
     }
 
     private boolean fueAltaEnHueco(Pago pago, SocioMembresia cobertura) {
-        // El inicio contratado es inmutable. Un inicio anterior al día de su
-        // registro tardío solo pudo darse por el alta en hueco, incluso tras D10.
-        return pago.getRegistradoEn() != null && cobertura.getModalidadInicio() == ModalidadInicio.PERSONALIZADA
+        // v4 identifica el alta en hueco con cobro actual sin inferirla de pagos
+        // históricos. En D9 el inicio contratado y el registro tardío la identifican.
+        return (pago.getCommandFingerprint() != null && pago.getCommandFingerprint().startsWith("v4:")
+                || pago.getRegistradoEn() != null && cobertura.getModalidadInicio() == ModalidadInicio.PERSONALIZADA
                 && cobertura.getInicioContratado() != null
-                && cobertura.getInicioContratado().isBefore(CoberturaTemporal.fechaComercial(pago.getRegistradoEn()));
+                && cobertura.getInicioContratado().isBefore(CoberturaTemporal.fechaComercial(pago.getRegistradoEn())));
     }
 
     private Map<Integer, Producto> bloquearProductos(List<Integer> ids) {
