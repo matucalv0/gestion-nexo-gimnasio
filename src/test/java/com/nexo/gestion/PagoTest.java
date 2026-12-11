@@ -570,7 +570,8 @@ public class PagoTest {
 
         // 4. Verificar que la membresia arranca HOY (no hace 60 días)
         SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni(), CoberturaTemporal.hoy()).get();
-        assertEquals(CoberturaTemporal.hoy(), sm.getFechaInicio(),`r`n            "La membresía debería arrancar hoy porque la asistencia pendiente está fuera del rango");
+        assertEquals(CoberturaTemporal.hoy(), sm.getFechaInicio(),
+            "La membresía debería arrancar hoy porque la asistencia pendiente está fuera del rango");
 
         // 5. La asistencia vieja debería seguir PENDIENTE (verificar con count)
         Integer pendientes = asistenciaRepository.asistenciasPendientesSocio(socio.getDni());
@@ -616,7 +617,8 @@ public class PagoTest {
 
         // 5. Verificar que la membresia arranca hace 5 días (la reciente, no la vieja)
         SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni(), CoberturaTemporal.hoy()).get();
-        assertEquals(CoberturaTemporal.hoy().minusDays(5), sm.getFechaInicio(),`r`n            "La membresía debería arrancar desde la asistencia reciente (5 días atrás)");
+        assertEquals(CoberturaTemporal.hoy().minusDays(5), sm.getFechaInicio(),
+            "La membresía debería arrancar desde la asistencia reciente (5 días atrás)");
 
         // 6. Solo debe quedar 1 asistencia pendiente (la vieja de 60 días)
         Integer pendientes = asistenciaRepository.asistenciasPendientesSocio(socio.getDni());
