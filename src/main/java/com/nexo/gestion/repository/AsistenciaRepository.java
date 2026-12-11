@@ -8,9 +8,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.security.core.parameters.P;
 
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 
@@ -57,18 +56,11 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
     List<Asistencia> findAllOrdenadoPorFecha();
 
 
-    @Query(value = """
-    SELECT EXISTS (
-        SELECT 1
-        FROM asistencia a
-        WHERE a.fecha_hora::date = CURRENT_DATE
-          AND a.dni = :dni
-    )
-    """, nativeQuery = true)
-    boolean socioVinoHoy(@Param("dni") String dni);
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM asistencia WHERE dni=:dni AND fecha_arg(fecha_hora)=:fecha)", nativeQuery = true)
+    boolean socioVinoEnFecha(@Param("dni") String dni, @Param("fecha") LocalDate fecha);
 
     @Query(value = "SELECT EXISTS (SELECT 1 FROM asistencia WHERE dni=:dni AND fecha_arg(fecha_hora)=:fecha)", nativeQuery = true)
-    boolean existeEnFecha(String dni, LocalDate fecha);
+    boolean existeEnFecha(@Param("dni") String dni, @Param("fecha") LocalDate fecha);
 
     @Query("""
             SELECT a, cast(function('fecha_arg', a.idAsistencia.fechaHora) as LocalDate)
@@ -82,31 +74,31 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
             SELECT COUNT(*) FROM ASISTENCIA A\s
             WHERE A.DNI = :dni AND
             (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                >= date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                >= date_trunc('week', CAST(:hoy AS date))
             AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                < date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 week'
+                < date_trunc('week', CAST(:hoy AS date)) + INTERVAL '1 week'
             """, nativeQuery = true)
 
-    Integer asistenciaSocioEstaSemana(@Param("dni") String dni);
+    Integer asistenciaSocioEstaSemana(@Param("dni") String dni, @Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT COUNT(*) FROM ASISTENCIA A
             WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                    >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                    >= date_trunc('month', CAST(:hoy AS date))
               AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                    < date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 month'
+                    < date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
             """, nativeQuery = true)
 
-    Integer asistenciasTotalMes();
+    Integer asistenciasTotalMes(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             WITH asistencias_por_socio AS (
               SELECT a.dni, COUNT(*) AS total
               FROM asistencia a
               WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                      >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                      >= date_trunc('month', CAST(:hoy AS date))
                 AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
-                      <= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+                      <= CAST(:hoy AS date)
               GROUP BY a.dni
             ),
             max_asistencias AS (
@@ -122,7 +114,7 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
             
             """, nativeQuery = true)
 
-    List<Object[]> sociosMasActivosMes();
+    List<Object[]> sociosMasActivosMes(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
     SELECT
@@ -165,8 +157,8 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
 """)
     List<Asistencia> findPendientesEnRango(
             @Param("dni") String dni,
-            @Param("inicio") java.time.LocalDateTime inicio,
-            @Param("fin") java.time.LocalDateTime fin
+            @Param("inicio") Instant inicio,
+            @Param("fin") Instant fin
     );
 
     // Hora pico: contar asistencias por hora del día (mes actual)
@@ -175,62 +167,63 @@ public interface AsistenciaRepository extends JpaRepository<Asistencia, Asistenc
                COUNT(*) AS total
         FROM asistencia a
         WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                >= date_trunc('month', CAST(:hoy AS date))
           AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                < date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 month'
+                < date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
         GROUP BY hora
         ORDER BY total DESC, hora
         """, nativeQuery = true)
-    List<Object[]> asistenciasPorHora();
+    List<Object[]> asistenciasPorHora(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT COUNT(*) FROM asistencia a
             WHERE (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                    >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') - INTERVAL '1 month'
+                    >= date_trunc('month', CAST(:hoy AS date)) - INTERVAL '1 month'
               AND (a.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')
-                    < date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                    < date_trunc('month', CAST(:hoy AS date))
             """, nativeQuery = true)
-    Integer asistenciasTotalMesAnterior();
+    Integer asistenciasTotalMesAnterior(@Param("hoy") LocalDate hoy);
 
     // Primera asistencia pendiente dentro de un rango de fechas
     @Query(value = """
             SELECT a.fecha_hora FROM asistencia a
             WHERE a.estado_asistencia = 'PENDIENTE' 
               AND a.dni = :dni
-              AND a.fecha_hora >= CAST(:limiteInferior AS DATE)
+              AND a.fecha_hora >= :limiteInferior
             ORDER BY a.fecha_hora ASC
             LIMIT 1
             """, nativeQuery = true)
     java.time.Instant fechaPrimeraAsistenciaPendienteDentroDeRango(
             @Param("dni") String dni, 
-            @Param("limiteInferior") LocalDate limiteInferior);
+            @Param("limiteInferior") Instant limiteInferior);
 
-    // Contar asistencias pendientes del último mes (30 días)
+    // Contar asistencias pendientes del último mes (30 días comerciales)
     @Query(value = """
             SELECT COUNT(*) FROM asistencia a
             WHERE a.estado_asistencia = 'PENDIENTE'
               AND a.dni = :dni
-              AND a.fecha_hora >= CURRENT_DATE - INTERVAL '30 days'
+              AND a.fecha_hora >= :desde
             """, nativeQuery = true)
-    Integer asistenciasPendientesUltimoMes(@Param("dni") String dni);
+    Integer asistenciasPendientesUltimoMes(@Param("dni") String dni, @Param("desde") Instant desde);
 
     // Primera asistencia pendiente del último mes
     @Query(value = """
             SELECT a.fecha_hora FROM asistencia a
             WHERE a.estado_asistencia = 'PENDIENTE'
               AND a.dni = :dni
-              AND a.fecha_hora >= CURRENT_DATE - INTERVAL '30 days'
+              AND a.fecha_hora >= :desde
             ORDER BY a.fecha_hora ASC
             LIMIT 1
             """, nativeQuery = true)
-    java.time.Instant fechaPrimeraAsistenciaPendienteUltimoMes(@Param("dni") String dni);
+    java.time.Instant fechaPrimeraAsistenciaPendienteUltimoMes(@Param("dni") String dni, @Param("desde") Instant desde);
 
-    // Contar asistencias de HOY
+    // Contar asistencias dentro de un rango de instantes (día comercial)
     @Query(value = """
             SELECT COUNT(*) FROM asistencia a
-            WHERE a.fecha_hora::date = CURRENT_DATE
+            WHERE a.fecha_hora >= :inicio
+              AND a.fecha_hora < :finExclusivo
             """, nativeQuery = true)
-    Integer contarAsistenciasHoy();
+    Integer contarAsistenciasEnRango(@Param("inicio") Instant inicio, @Param("finExclusivo") Instant finExclusivo);
 
 }
 

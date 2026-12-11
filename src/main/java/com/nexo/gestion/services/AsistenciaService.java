@@ -2,6 +2,7 @@ package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
 import com.nexo.gestion.domain.CoberturaTemporal;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.entity.Asistencia;
 import com.nexo.gestion.entity.AsistenciaSocioId;
 import com.nexo.gestion.entity.EstadoAsistencia;
@@ -23,24 +24,26 @@ import java.util.*;
 public class AsistenciaService {
     private final AsistenciaRepository asistenciaRepository;
     private final SocioMembresiaRepository socioMembresiaRepository;
+    private final RelojComercial reloj;
 
     public AsistenciaService(AsistenciaRepository asistenciaRepository,
-            SocioMembresiaRepository socioMembresiaRepository) {
+            SocioMembresiaRepository socioMembresiaRepository, RelojComercial reloj) {
         this.asistenciaRepository = asistenciaRepository;
         this.socioMembresiaRepository = socioMembresiaRepository;
+        this.reloj = reloj;
     }
 
     private AsistenciaSocioIdDTO convertirAAsistenciaSocioIdDTO(AsistenciaSocioId a) {
         return new AsistenciaSocioIdDTO(
                 a.getDniSocio(),
-                a.getFechaHora());
+                CoberturaTemporal.horaComercial(a.getFechaHora()));
     }
 
     private AsistenciaDTO convertirAAsistenciaDTO(Asistencia a) {
         return new AsistenciaDTO(
                 a.getSocio().getNombre(),
                 a.getSocio().getDni(),
-                a.getIdAsistencia().getFechaHora()
+                CoberturaTemporal.horaComercial(a.getIdAsistencia().getFechaHora())
 
         );
     }
@@ -72,7 +75,7 @@ public class AsistenciaService {
             LocalDate hasta, String q) {
         // Defaults: últimos 30 días si no se especifica
         if (hasta == null) {
-            hasta = CoberturaTemporal.hoy();
+            hasta = reloj.hoy();
         }
         if (desde == null) {
             desde = hasta.minusDays(30);
@@ -105,15 +108,16 @@ public class AsistenciaService {
     }
 
     public Integer asistenciasTotalesSemana(String dni) {
-        return asistenciaRepository.asistenciaSocioEstaSemana(dni);
+        return asistenciaRepository.asistenciaSocioEstaSemana(dni, reloj.hoy());
     }
 
     public EstadisticasAsistenciasMensualDTO estadisticasMensualesAsistencias() {
 
-        Integer totalMes = asistenciaRepository.asistenciasTotalMes();
-        Integer totalSociosActivos = socioMembresiaRepository.sociosActivosEnElMesActual();
+        LocalDate hoy = reloj.hoy();
+        Integer totalMes = asistenciaRepository.asistenciasTotalMes(hoy);
+        Integer totalSociosActivos = socioMembresiaRepository.sociosActivosEnElMesActual(hoy);
 
-        List<Object[]> rows = asistenciaRepository.sociosMasActivosMes();
+        List<Object[]> rows = asistenciaRepository.sociosMasActivosMes(hoy);
         List<SocioDTO> sociosDTO = new ArrayList<>();
 
         Integer maxAsistencias = 0;
@@ -136,11 +140,11 @@ public class AsistenciaService {
                     null));
         }
 
-        Integer totalMesAnterior = asistenciaRepository.asistenciasTotalMesAnterior();
+        Integer totalMesAnterior = asistenciaRepository.asistenciasTotalMesAnterior(reloj.hoy());
         if (totalMesAnterior == null)
             totalMesAnterior = 0;
 
-        Integer sociosActivosAnterior = socioMembresiaRepository.sociosActivosMesAnterior();
+        Integer sociosActivosAnterior = socioMembresiaRepository.sociosActivosMesAnterior(hoy);
         if (sociosActivosAnterior == null)
             sociosActivosAnterior = 0;
 
@@ -202,7 +206,7 @@ public class AsistenciaService {
     }
 
     public HoraPicoDTO obtenerHoraPico() {
-        List<Object[]> rows = asistenciaRepository.asistenciasPorHora();
+        List<Object[]> rows = asistenciaRepository.asistenciasPorHora(reloj.hoy());
         if (rows.isEmpty()) {
             return HoraPicoDTO.of(0, 0L);
         }
@@ -215,7 +219,7 @@ public class AsistenciaService {
     }
 
     public List<HoraPicoDTO> obtenerDistribucionPorHora() {
-        List<Object[]> rows = asistenciaRepository.asistenciasPorHora();
+        List<Object[]> rows = asistenciaRepository.asistenciasPorHora(reloj.hoy());
         List<HoraPicoDTO> distribucion = new ArrayList<>();
 
         for (Object[] row : rows) {

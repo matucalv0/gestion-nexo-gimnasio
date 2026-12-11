@@ -1,5 +1,6 @@
 package com.nexo.gestion.controller;
 
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.services.EmailService;
 import com.nexo.gestion.services.MembresiaNotificacionJob;
 import org.springframework.http.ResponseEntity;
@@ -15,10 +16,13 @@ public class NotificacionController {
 
     private final EmailService emailService;
     private final MembresiaNotificacionJob notificacionJob;
+    private final RelojComercial reloj;
 
-    public NotificacionController(EmailService emailService, MembresiaNotificacionJob notificacionJob) {
+    public NotificacionController(EmailService emailService, MembresiaNotificacionJob notificacionJob,
+            RelojComercial reloj) {
         this.emailService = emailService;
         this.notificacionJob = notificacionJob;
+        this.reloj = reloj;
     }
 
     /**
@@ -28,7 +32,7 @@ public class NotificacionController {
     @PostMapping("/test-email")
     public ResponseEntity<?> testEmail(@RequestParam String destinatario) {
         String asunto = "Prueba de Envío - NEXO";
-        String html = emailService.construirPlantillaPorVencer("Usuario de Prueba", "Pase Libre", LocalDate.now().plusDays(3));
+        String html = emailService.construirPlantillaPorVencer("Usuario de Prueba", "Pase Libre", reloj.hoy().plusDays(3));
         EmailService.EmailResultado resultado = emailService.enviarMailHtmlDetallado(destinatario, asunto, html);
 
         if (resultado.exitoso()) {

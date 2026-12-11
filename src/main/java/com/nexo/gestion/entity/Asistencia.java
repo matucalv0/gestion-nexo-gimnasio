@@ -2,7 +2,7 @@ package com.nexo.gestion.entity;
 
 import jakarta.persistence.*;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Objects;
 
 @Entity
@@ -28,7 +28,7 @@ public class Asistencia {
 
     public Asistencia(Socio socio, boolean valida){
         this.socio = socio;
-        this.idAsistencia = new AsistenciaSocioId(socio.getDni(), LocalDateTime.now());
+        this.idAsistencia = new AsistenciaSocioId(socio.getDni(), Instant.now());
         if (valida){
             estadoAsistencia = EstadoAsistencia.VALIDA;
         } else {

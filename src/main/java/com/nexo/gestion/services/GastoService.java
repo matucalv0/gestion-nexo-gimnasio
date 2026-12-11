@@ -1,6 +1,7 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.GastoDTO;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.entity.Gasto;
 import com.nexo.gestion.entity.MedioPago;
 import com.nexo.gestion.exceptions.ObjetoNoEncontradoException;
@@ -19,12 +20,15 @@ import java.util.Optional;
 public class GastoService {
     private final GastoRepository gastoRepository;
     private final MedioPagoRepository medioPagoRepository;
+    private final RelojComercial reloj;
     @PersistenceContext
     private EntityManager entityManager;
 
-    public GastoService(GastoRepository gastoRepository, MedioPagoRepository medioPagoRepository) {
+    public GastoService(GastoRepository gastoRepository, MedioPagoRepository medioPagoRepository,
+            RelojComercial reloj) {
         this.gastoRepository = gastoRepository;
         this.medioPagoRepository = medioPagoRepository;
+        this.reloj = reloj;
     }
 
     private GastoDTO convertirAGastoDTO(Gasto gasto) {
@@ -77,6 +81,8 @@ public class GastoService {
 
         if (gastoDTO.fecha() != null) {
             gasto.setFecha(gastoDTO.fecha());
+        } else {
+            gasto.setFecha(reloj.ahora());
         }
 
         Gasto guardado = gastoRepository.save(gasto);

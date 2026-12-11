@@ -1,5 +1,6 @@
 package com.nexo.gestion.entity;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -76,7 +77,7 @@ public class Pago {
         this.socio = socio;
         this.medioPago = medioPago;
         this.empleado = empleado;
-        this.fecha = LocalDate.now();
+        this.fecha = CoberturaTemporal.hoy();
     }
 
 
@@ -93,7 +94,7 @@ public class Pago {
         this.socio = socio;
         this.medioPago = medioPago;
         this.empleado = empleado;
-        this.fecha = LocalDate.now();
+        this.fecha = CoberturaTemporal.hoy();
         this.monto = BigDecimal.ZERO;
     }
 
@@ -102,7 +103,7 @@ public class Pago {
         this.monto = monto;
         this.medioPago = medioPago;
         this.empleado = empleado;
-        this.fecha = LocalDate.now();
+        this.fecha = CoberturaTemporal.hoy();
     }
 
     public boolean hayMasDeUnaMembresiaEnDetalle(){

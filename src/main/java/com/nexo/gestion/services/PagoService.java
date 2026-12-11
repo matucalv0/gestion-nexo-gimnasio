@@ -2,6 +2,7 @@ package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
 import com.nexo.gestion.domain.CoberturaTemporal;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.CantidadCeroDetalle;
 import com.nexo.gestion.exceptions.MasDeUnaMembresiaEnDetalleException;
@@ -52,6 +53,7 @@ public class PagoService {
     private final ReconstruccionCoberturaService reconstruccion;
     private final AtribucionAsistenciaService atribucion;
     private final DescuentoRepository descuentoRepository;
+    private final RelojComercial reloj;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -68,7 +70,8 @@ public class PagoService {
             ContratacionService contrataciones,
             ReconstruccionCoberturaService reconstruccion,
             AtribucionAsistenciaService atribucion,
-            DescuentoRepository descuentoRepository) {
+            DescuentoRepository descuentoRepository,
+            RelojComercial reloj) {
         this.pagoRepository = pagoRepository;
         this.socioRepository = socioRepository;
         this.empleadoRepository = empleadoRepository;
@@ -80,6 +83,7 @@ public class PagoService {
         this.reconstruccion = reconstruccion;
         this.atribucion = atribucion;
         this.descuentoRepository = descuentoRepository;
+        this.reloj = reloj;
     }
 
     private DetallePagoDTO convertirDetallePagoADTO(DetallePago detallePago) {
@@ -188,7 +192,7 @@ public class PagoService {
 
     public ImpactoCoberturaDTO previsualizarCobertura(PagoCreateDTO dto) {
         var actorTardio = actorRegistroTardio(dto);
-        var hoy = CoberturaTemporal.hoy();
+        var hoy = reloj.hoy();
         if (actorTardio != null) validarFechaCobro(dto, hoy);
         verificarHabilitacion(dto, hoy, actorTardio);
         var detalle = detalleMembresia(dto);
@@ -261,7 +265,7 @@ public class PagoService {
 
     private ImpactoCoberturaDTO cotizacionProductos(PagoCreateDTO dto, ImportePago importe) {
         var base = new ImpactoCoberturaDTO(null, null, List.of(),
-                FinancialCommandIdentity.impacto("venta-productos", FinancialCommandIdentity.payment(dto), CoberturaTemporal.hoy()));
+                FinancialCommandIdentity.impacto("venta-productos", FinancialCommandIdentity.payment(dto), reloj.hoy()));
         return impactoConImporte(base, importe, null);
     }
 
@@ -317,7 +321,7 @@ public class PagoService {
             // antes de leer cobertura o tocar pagos y productos.
             long identidad = socioRepository.bloquearIdentidadCobertura(dto.getDniSocio())
                     .orElseThrow(() -> new ObjetoNoEncontradoException("Se requiere socio para membresía"));
-            hoy = CoberturaTemporal.hoy();
+            hoy = reloj.hoy();
             if (actorTardio != null) validarFechaCobro(dto, hoy);
             verificarHabilitacion(dto, hoy, actorTardio);
             try {
@@ -330,7 +334,7 @@ public class PagoService {
                 throw ex;
             }
         } else {
-            hoy = CoberturaTemporal.hoy();
+            hoy = reloj.hoy();
             if (dto.getModalidadInicio() != null || (dto.getConfirmacionImpacto() != null && !ventaProductos)) {
                 throw new IllegalStateException("La modalidad y la confirmación requieren una membresía");
             }
@@ -362,9 +366,9 @@ public class PagoService {
         }
 
         Pago pago = new Pago(dto.getEstado(), socio, medioPago, empleado);
-        if (propuesta != null) pago.setFecha(hoy);
+        pago.setFecha(hoy);
         if (actorTardio != null) {
-            var momento = Instant.now();
+            var momento = reloj.instante();
             if (!CoberturaTemporal.fechaComercial(momento).equals(hoy)) {
                 throw new IllegalStateException("Cambió el día comercial. Volvé a consultar el impacto");
             }
@@ -439,7 +443,7 @@ public class PagoService {
     public PageResponseDTO<PagoDTO> buscarPagosPaginados(int page, int size, LocalDate desde, LocalDate hasta) {
 
         if (hasta == null) {
-            hasta = CoberturaTemporal.hoy();
+            hasta = reloj.hoy();
         }
 
         if (desde == null) {
@@ -499,7 +503,7 @@ public class PagoService {
         if (cobertura != null && pagoRepository.existeOtroPagoNoTerminal(cobertura.getIdSm(), id)) {
             throw new IllegalStateException("No se puede revertir el pago: otro pago no anulado ni eliminado está vinculado a la misma contratación.");
         }
-        LocalDate hoy = CoberturaTemporal.hoy();
+        LocalDate hoy = reloj.hoy();
         var movimientos = cobertura == null ? List.<ReconstruccionCoberturaService.Movimiento>of()
                 : reconstruccion.preparar(cobertura, id, hoy, fueAltaEnHueco(pago, cobertura));
         var productos = bloquearProductos(pagoRepository.productosDelPago(id));
@@ -552,7 +556,7 @@ public class PagoService {
     }
 
     public List<PagoPorFechaDTO> recaudadoUltimaSemana() {
-        List<Object[]> pagos = pagoRepository.totalPagosUltimaSemana();
+        List<Object[]> pagos = pagoRepository.totalPagosUltimaSemana(reloj.hoy());
         return pagos.stream().map(r -> new PagoPorFechaDTO(
                 ((java.sql.Date) r[0]).toLocalDate(),
                 (BigDecimal) r[1]))
@@ -571,28 +575,29 @@ public class PagoService {
     }
 
     public BigDecimal recaudadoHoy() {
-        BigDecimal total = pagoRepository.totalRecaudadoHoy();
+        BigDecimal total = pagoRepository.totalRecaudadoHoy(reloj.hoy());
         return total != null ? total : BigDecimal.ZERO;
     }
 
     public BigDecimal recaudadoSemana() {
-        BigDecimal total = pagoRepository.totalRecaudadoSemana();
+        BigDecimal total = pagoRepository.totalRecaudadoSemana(reloj.hoy());
         return total != null ? total : BigDecimal.ZERO;
     }
 
     public BigDecimal recaudadoMes() {
-        BigDecimal total = pagoRepository.totalRecaudadoMes();
+        BigDecimal total = pagoRepository.totalRecaudadoMes(reloj.hoy());
         return total != null ? total : BigDecimal.ZERO;
     }
 
     public RecaudacionProductosMembresiasMesDTO recaudadoMesProductosPlanes() {
+        LocalDate hoy = reloj.hoy();
         return new RecaudacionProductosMembresiasMesDTO(
-                pagoRepository.totalRecaudadoMesProductos(),
-                pagoRepository.totalRecaudadoMesPlanes());
+                pagoRepository.totalRecaudadoMesProductos(hoy),
+                pagoRepository.totalRecaudadoMesPlanes(hoy));
     }
 
     public ProductoMasVendidoMesDTO productoMasVendidoEnELMes() {
-        List<Object[]> result = pagoRepository.productoMasVendidoEnELMes();
+        List<Object[]> result = pagoRepository.productoMasVendidoEnELMes(reloj.hoy());
 
         if (result.isEmpty()) {
             return new ProductoMasVendidoMesDTO("Sin ventas", 0);
@@ -606,7 +611,7 @@ public class PagoService {
     }
 
     public PlanMasVendidoMesDTO planMasVendidoEnELMes() {
-        List<Object[]> result = pagoRepository.planMasVendidoMensual();
+        List<Object[]> result = pagoRepository.planMasVendidoMensual(reloj.hoy());
 
         if (result.isEmpty()) {
             return new PlanMasVendidoMesDTO("Sin ventas", 0);
@@ -624,7 +629,7 @@ public class PagoService {
 
         List<PagoPorMesDTO> historico = recaudadoMeses();
 
-        LocalDate fechaActual = CoberturaTemporal.hoy();
+        LocalDate fechaActual = reloj.hoy();
         int mesActual = fechaActual.getMonthValue();
         int anioActual = fechaActual.getYear();
 

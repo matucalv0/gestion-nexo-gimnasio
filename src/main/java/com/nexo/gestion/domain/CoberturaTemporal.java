@@ -1,6 +1,7 @@
 package com.nexo.gestion.domain;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -17,12 +18,35 @@ public final class CoberturaTemporal {
 
     public static final ZoneId ZONA_COMERCIAL = ZoneId.of("America/Argentina/Buenos_Aires");
 
+    /**
+     * Fecha comercial argentina según el reloj del sistema. Se conserva como valor
+     * por defecto para constructores de entidades; el código de negocio debe usar
+     * {@link RelojComercial} (inyectable y controlable en pruebas).
+     */
     public static LocalDate hoy() {
-        return fechaComercial(Instant.now());
+        return LocalDate.now(ZONA_COMERCIAL);
     }
 
     public static LocalDate fechaComercial(Instant instante) {
         return instante.atZone(ZONA_COMERCIAL).toLocalDate();
+    }
+
+    public static LocalDateTime horaComercial(Instant instante) {
+        return LocalDateTime.ofInstant(instante, ZONA_COMERCIAL);
+    }
+
+    public static Instant instanteComercial(LocalDateTime horaComercial) {
+        return horaComercial.atZone(ZONA_COMERCIAL).toInstant();
+    }
+
+    /** Primer instante del día comercial (00:00:00 en Argentina). */
+    public static Instant inicioDia(LocalDate fecha) {
+        return fecha.atStartOfDay(ZONA_COMERCIAL).toInstant();
+    }
+
+    /** Instante exclusivo del día siguiente (00:00:00 del día siguiente en Argentina). */
+    public static Instant finDiaExclusivo(LocalDate fecha) {
+        return fecha.plusDays(1).atStartOfDay(ZONA_COMERCIAL).toInstant();
     }
 
     public record Periodo(LocalDate inicio, LocalDate fin) {

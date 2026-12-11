@@ -5,6 +5,7 @@ import { Alerta } from "../ui/alerta.js";
 import { renderMasterTable, createAvatarCell, createStatusBadge } from "../ui/tabla.js";
 import { formatCurrency, formatVariation } from "./finanzas/formatters.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
+import { fechaComercialISO } from "../utils/date-utils.js";
 
 checkAuth();
 
@@ -27,13 +28,14 @@ export function init() {
   const inputDesde = document.getElementById("filtroDesde");
   const inputHasta = document.getElementById("filtroHasta");
 
-  // Inicializar fechas (últimos 30 días por defecto)
-  const hoy = new Date();
-  const hace30dias = new Date();
-  hace30dias.setDate(hoy.getDate() - 30);
+  // Inicializar fechas (últimos 30 días por defecto, según día comercial argentino)
+  const hoyISO = fechaComercialISO();
+  const hasta = new Date(`${hoyISO}T12:00:00Z`);
+  const desde = new Date(hasta);
+  desde.setUTCDate(desde.getUTCDate() - 30);
 
-  inputHasta.value = hoy.toISOString().split("T")[0];
-  inputDesde.value = hace30dias.toISOString().split("T")[0];
+  inputHasta.value = hoyISO;
+  inputDesde.value = desde.toISOString().slice(0, 10);
 
   document
     .getElementById("btnHome")

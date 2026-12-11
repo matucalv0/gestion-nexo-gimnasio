@@ -4,7 +4,7 @@ import { Alerta } from "../ui/alerta.js";
 import { renderPagination } from "../ui/pagination.js";
 import { renderMasterTable, createAvatarCell, createStatusBadge } from "../ui/tabla.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
-import { formatDate, formatDiasRestantes, formatDiasDesdeVencimiento } from "../utils/date-utils.js";
+import { formatDate, formatDiasRestantes, formatDiasDesdeVencimiento, fechaComercialISO } from "../utils/date-utils.js";
 
 checkAuth();
 
@@ -284,7 +284,7 @@ async function exportarCSV() {
     const urlBlob = window.URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = urlBlob;
-    a.download = `socios_${new Date().toISOString().split("T")[0]}.csv`;
+    a.download = `socios_${fechaComercialISO()}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

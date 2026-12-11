@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Optional;
 
 public interface PagoRepository extends JpaRepository<Pago, Integer> {
-    String HOY_COMERCIAL = "CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires' AS date)";
     @Query(value = "SELECT s.identidad_cobertura FROM pago p JOIN socio s ON s.dni=p.dni_socio WHERE p.id_pago=:id",
             nativeQuery = true)
     Optional<Long> identidadSocioDelPago(int id);
@@ -57,9 +56,9 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             "ORDER BY p.fecha ASC")
     List<PagoPorFechaDTO> totalPagosPorFecha();
 
-    @Query(value = "SELECT p.fecha, SUM(p.monto) FROM pago p WHERE p.fecha >= " + HOY_COMERCIAL
-            + " - INTERVAL '7' DAY AND p.estado = 'PAGADO' GROUP BY p.fecha ORDER BY p.fecha ASC", nativeQuery = true)
-    List<Object[]> totalPagosUltimaSemana();
+    @Query(value = "SELECT p.fecha, SUM(p.monto) FROM pago p WHERE p.fecha >= CAST(:hoy AS date) - INTERVAL '7' DAY"
+            + " AND p.estado = 'PAGADO' GROUP BY p.fecha ORDER BY p.fecha ASC", nativeQuery = true)
+    List<Object[]> totalPagosUltimaSemana(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
         SELECT EXTRACT(YEAR FROM p.fecha) AS anio,
@@ -72,53 +71,50 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
         """, nativeQuery = true)
     List<Object[]> totalPagosPorMes();
 
-    @Query(value = "SELECT SUM(p.monto) FROM pago p WHERE p.fecha = " + HOY_COMERCIAL
-            + " AND p.estado = 'PAGADO'", nativeQuery = true)
-
-    BigDecimal totalRecaudadoHoy();
+    @Query(value = "SELECT SUM(p.monto) FROM pago p WHERE p.fecha = :hoy AND p.estado = 'PAGADO'",
+            nativeQuery = true)
+    BigDecimal totalRecaudadoHoy(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT SUM(p.monto)
             FROM pago p
-            WHERE p.fecha >= date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
-             AND p.fecha <  (date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 week')::date
+            WHERE p.fecha >= date_trunc('week', CAST(:hoy AS date))::date
+             AND p.fecha <  (date_trunc('week', CAST(:hoy AS date)) + INTERVAL '1 week')::date
              AND p.estado = 'PAGADO'
             """, nativeQuery = true)
-
-    BigDecimal totalRecaudadoSemana();
+    BigDecimal totalRecaudadoSemana(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT SUM(p.monto)
             FROM pago p
-            WHERE p.fecha >= date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
-              AND p.fecha <  (date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires') + INTERVAL '1 month')::date
+            WHERE p.fecha >= date_trunc('month', CAST(:hoy AS date))::date
+              AND p.fecha <  (date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month')::date
               AND p.estado = 'PAGADO'
             """, nativeQuery = true)
-
-    BigDecimal totalRecaudadoMes();
+    BigDecimal totalRecaudadoMes(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT SUM(d.cantidad * d.precio_unitario)
             FROM detalle_pago d
             JOIN pago p ON p.id_pago = d.id_pago
             WHERE d.id_producto IS NOT NULL
-              AND p.fecha >= date_trunc('month', CURRENT_DATE)
-              AND p.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
+              AND p.fecha >= date_trunc('month', CAST(:hoy AS date))
+              AND p.fecha <  date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
               AND p.estado = 'PAGADO'
             """, nativeQuery = true)
 
-    BigDecimal totalRecaudadoMesProductos();
+    BigDecimal totalRecaudadoMesProductos(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT SUM(d.cantidad * d.precio_unitario)
             FROM detalle_pago d
             JOIN pago p ON p.id_pago = d.id_pago
             WHERE d.id_sm IS NOT NULL
-              AND p.fecha >= date_trunc('month', CURRENT_DATE)
-              AND p.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
+              AND p.fecha >= date_trunc('month', CAST(:hoy AS date))
+              AND p.fecha <  date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
               AND p.estado = 'PAGADO'
             """, nativeQuery = true)
-    BigDecimal totalRecaudadoMesPlanes();
+    BigDecimal totalRecaudadoMesPlanes(@Param("hoy") LocalDate hoy);
 
 
     @EntityGraph(attributePaths = {"detalles", "socio", "empleado", "medioPago", "descuento", "detalles.producto", "detalles.socioMembresia"})
@@ -147,14 +143,14 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             JOIN detalle_pago DP ON P.id_pago = DP.id_pago
             JOIN producto PR ON DP.id_producto = PR.id_producto
             WHERE DP.id_sm IS NULL
-              AND P.fecha >= date_trunc('month', CURRENT_DATE)
-              AND P.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
+              AND P.fecha >= date_trunc('month', CAST(:hoy AS date))
+              AND P.fecha <  date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
               AND P.estado = 'PAGADO'
             GROUP BY PR.nombre
             ORDER BY total_vendidos DESC
             LIMIT 1;
             """, nativeQuery = true)
-    List<Object[]> productoMasVendidoEnELMes();
+    List<Object[]> productoMasVendidoEnELMes(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT
@@ -165,24 +161,24 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
             JOIN socio_membresia sm ON DP.id_sm = sm.id_sm
             JOIN membresia m ON sm.id_membresia = m.id_membresia
             WHERE DP.id_producto IS NULL
-              AND P.fecha >= date_trunc('month', CURRENT_DATE)
-              AND P.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
+              AND P.fecha >= date_trunc('month', CAST(:hoy AS date))
+              AND P.fecha <  date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
               AND P.estado = 'PAGADO'
             GROUP BY m.nombre
             ORDER BY total_vendidos DESC
             LIMIT 1;
             """, nativeQuery = true)
 
-    List<Object[]> planMasVendidoMensual();
+    List<Object[]> planMasVendidoMensual(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT COALESCE(COUNT(*), 0)
                         FROM pago p
-                        WHERE p.fecha >= date_trunc('month', CURRENT_DATE)
-                        AND p.fecha <  date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
+                        WHERE p.fecha >= date_trunc('month', CAST(:hoy AS date))
+                        AND p.fecha <  date_trunc('month', CAST(:hoy AS date)) + INTERVAL '1 month'
                         AND p.estado = 'PAGADO'
             """, nativeQuery = true)
-    Integer cantidadPagosMesActual();
+    Integer cantidadPagosMesActual(@Param("hoy") LocalDate hoy);
 
 
 

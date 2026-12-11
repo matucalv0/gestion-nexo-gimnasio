@@ -42,7 +42,8 @@ class PagoDuracionTest {
                 empleados, medios, mock(ProductoRepository.class), contratos,
                 new ContratacionService(contratos, mock(CoberturaRetroactivaService.class)),
                 mock(ReconstruccionCoberturaService.class), mock(AtribucionAsistenciaService.class),
-                mock(DescuentoRepository.class));
+                mock(DescuentoRepository.class),
+                new com.nexo.gestion.domain.RelojComercial(java.time.Clock.systemUTC()));
         var solicitud = new PagoCreateDTO(EstadoPago.PAGADO, socio.getDni(), 1, "90000002",
                 List.of(new DetallePagoCreateDTO(1, null, null, null, 1)));
         LocalDate inicio = LocalDate.of(2028, 2, 29);

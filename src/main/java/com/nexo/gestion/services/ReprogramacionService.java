@@ -1,6 +1,7 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.domain.CoberturaTemporal;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.dto.ReprogramacionDTO;
 import com.nexo.gestion.dto.CorreccionCoberturaDTO;
 import com.nexo.gestion.entity.EstadoPago;
@@ -40,12 +41,14 @@ public class ReprogramacionService {
     private final AtribucionAsistenciaService atribucion;
     private final CoberturaRetroactivaService retroactiva;
     private final SecretKeySpec clave;
+    private final RelojComercial reloj;
 
     public ReprogramacionService(SocioRepository socios, SocioMembresiaRepository contratos, PagoRepository pagos,
                                   MembresiaRepository planes,
                                   ReconstruccionCoberturaService reconstruccion, AtribucionAsistenciaService atribucion,
                                   CoberturaRetroactivaService retroactiva,
-                                  @Value("${jwt.secret}") String secreto) {
+                                  @Value("${jwt.secret}") String secreto,
+                                  RelojComercial reloj) {
         this.socios = socios;
         this.contratos = contratos;
         this.pagos = pagos;
@@ -54,6 +57,7 @@ public class ReprogramacionService {
         this.atribucion = atribucion;
         this.retroactiva = retroactiva;
         this.clave = new SecretKeySpec(secreto.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+        this.reloj = reloj;
     }
 
     @Transactional
@@ -84,7 +88,7 @@ public class ReprogramacionService {
     public CorreccionCoberturaDTO vistaCorreccion(String dni, int idSm, CorreccionCoberturaDTO.Solicitud solicitud) {
         var actor = FinancialCommandIdentity.administrador();
         var identidad = bloquearSocio(dni);
-        return prepararCorreccion(dni, idSm, solicitud, actor, identidad, CoberturaTemporal.hoy()).vista();
+        return prepararCorreccion(dni, idSm, solicitud, actor, identidad, reloj.hoy()).vista();
     }
 
     @Transactional
@@ -92,7 +96,7 @@ public class ReprogramacionService {
         var actor = FinancialCommandIdentity.administrador();
         var identidad = bloquearSocio(dni);
         if (solicitud.token() == null) throw conflicto("Consultá el impacto antes de confirmar");
-        var hoy = CoberturaTemporal.hoy();
+        var hoy = reloj.hoy();
         // Vincular también el DNI de la ruta al contrato antes de aceptar una repetición.
         if (contratos.findBySocioDniOrderByFechaInicioAscIdSmAsc(dni).stream().noneMatch(c -> c.getIdSm() == idSm)) {
             throw new ObjetoNoEncontradoException("membresía del socio");
@@ -101,7 +105,7 @@ public class ReprogramacionService {
         var propuesta = prepararCorreccion(dni, idSm, solicitud, actor, identidad, hoy);
         var vista = propuesta.vista();
         if (!MessageDigest.isEqual(vista.token().getBytes(StandardCharsets.UTF_8),
-                solicitud.token().getBytes(StandardCharsets.UTF_8)) || !hoy.equals(CoberturaTemporal.hoy())) {
+                solicitud.token().getBytes(StandardCharsets.UTF_8)) || !hoy.equals(reloj.hoy())) {
             throw conflicto("La vista previa quedó obsoleta. Volvé a consultar el impacto");
         }
         var objetivo = propuesta.objetivo();
@@ -170,7 +174,7 @@ public class ReprogramacionService {
     private Propuesta preparar(String dni, int idSm) {
         String actor = FinancialCommandIdentity.actor();
         long identidad = bloquearSocio(dni);
-        var hoy = CoberturaTemporal.hoy();
+        var hoy = reloj.hoy();
         var historial = contratos.findBySocioDniOrderByFechaInicioAscIdSmAsc(dni);
         var objetivo = historial.stream().filter(p -> p.getIdSm() == idSm).findFirst()
                 .orElseThrow(() -> new ObjetoNoEncontradoException("contrato del socio"));

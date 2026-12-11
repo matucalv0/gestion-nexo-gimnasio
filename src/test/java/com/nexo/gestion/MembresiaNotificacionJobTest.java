@@ -30,12 +30,16 @@ public class MembresiaNotificacionJobTest {
     @Mock
     private EmailService emailService;
 
+    @Mock
+    private com.nexo.gestion.domain.RelojComercial reloj;
+
     @InjectMocks
     private MembresiaNotificacionJob membresiaNotificacionJob;
 
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
+        when(reloj.hoy()).thenAnswer(invocation -> CoberturaTemporal.hoy());
     }
 
     @Test

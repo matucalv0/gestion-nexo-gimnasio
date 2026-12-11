@@ -1,6 +1,7 @@
 package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.entity.Gasto;
 import com.nexo.gestion.entity.Pago;
@@ -22,14 +23,16 @@ public class FinanzaService {
     private jakarta.persistence.EntityManager entityManager;
     private final GastoRepository gastoRepository;
     private final PagoRepository pagoRepository;
+    private final RelojComercial reloj;
 
-    public FinanzaService(GastoRepository gastoRepository, PagoRepository pagoRepository){
+    public FinanzaService(GastoRepository gastoRepository, PagoRepository pagoRepository, RelojComercial reloj){
         this.gastoRepository = gastoRepository;
         this.pagoRepository = pagoRepository;
+        this.reloj = reloj;
     }
 
     public PageResponseDTO<MovimientoFinancieroDTO> buscarMovimientosPaginados(int page, int size, LocalDate desde, LocalDate hasta) {
-        if (hasta == null) hasta = com.nexo.gestion.domain.CoberturaTemporal.hoy();
+        if (hasta == null) hasta = reloj.hoy();
         if (desde == null) desde = LocalDate.of(1970, 1, 1);
 
         int offset = page * size;
@@ -164,8 +167,9 @@ public class FinanzaService {
     }
 
     public BigDecimal obtenerGananciaMensual() {
-        BigDecimal ingresosMensualRep = pagoRepository.totalRecaudadoMes();
-        BigDecimal egresosMensualRep = gastoRepository.totalGastadoMes();
+        LocalDate hoy = reloj.hoy();
+        BigDecimal ingresosMensualRep = pagoRepository.totalRecaudadoMes(hoy);
+        BigDecimal egresosMensualRep = gastoRepository.totalGastadoMes(hoy);
 
         BigDecimal ingresosMes = ingresosMensualRep != null ? ingresosMensualRep : BigDecimal.ZERO;
         BigDecimal egresosMes = egresosMensualRep != null ? egresosMensualRep : BigDecimal.ZERO;
@@ -174,8 +178,9 @@ public class FinanzaService {
     }
 
     public BigDecimal obtenerGananciaDeHoy() {
-        BigDecimal ingresosHoyRep = pagoRepository.totalRecaudadoHoy();
-        BigDecimal egresosHoyRep = gastoRepository.totalGastadoHoy();
+        LocalDate hoy = reloj.hoy();
+        BigDecimal ingresosHoyRep = pagoRepository.totalRecaudadoHoy(hoy);
+        BigDecimal egresosHoyRep = gastoRepository.totalGastadoHoy(hoy);
 
         BigDecimal ingresosHoy = ingresosHoyRep != null ? ingresosHoyRep : BigDecimal.ZERO;
         BigDecimal egresosHoy = egresosHoyRep != null ? egresosHoyRep : BigDecimal.ZERO;
@@ -184,8 +189,9 @@ public class FinanzaService {
     }
 
     public BigDecimal obtenerGananciaSemanal() {
-        BigDecimal ingresosSemanaRep = pagoRepository.totalRecaudadoSemana();
-        BigDecimal egresosSemanaRep = gastoRepository.totalGastadoSemana();
+        LocalDate hoy = reloj.hoy();
+        BigDecimal ingresosSemanaRep = pagoRepository.totalRecaudadoSemana(hoy);
+        BigDecimal egresosSemanaRep = gastoRepository.totalGastadoSemana(hoy);
 
         BigDecimal ingresosSemana = ingresosSemanaRep != null ? ingresosSemanaRep : BigDecimal.ZERO;
         BigDecimal egresosSemana = egresosSemanaRep != null ? egresosSemanaRep : BigDecimal.ZERO;
@@ -194,8 +200,9 @@ public class FinanzaService {
     }
 
     public List<BalancePorFechaDTO> obtenerBalanceSemana() {
-        List<Object[]> egresos = gastoRepository.totalGastosUltimaSemana();
-        List<Object[]> ingresos = pagoRepository.totalPagosUltimaSemana();
+        LocalDate hoy = reloj.hoy();
+        List<Object[]> egresos = gastoRepository.totalGastosUltimaSemana(hoy);
+        List<Object[]> ingresos = pagoRepository.totalPagosUltimaSemana(hoy);
 
         Map<LocalDate, BigDecimal> egresosPorFecha = new HashMap<>();
         Map<LocalDate, BigDecimal> ingresosPorFecha = new HashMap<>();
@@ -285,9 +292,10 @@ public class FinanzaService {
     }
 
     public FinanzaMesStatsDTO obtenerEstadisticasMensuales() {
+        LocalDate fechaActual = reloj.hoy();
         // Ganancia actual
-        BigDecimal ingresosMesActual = pagoRepository.totalRecaudadoMes();
-        BigDecimal egresosMesActual = gastoRepository.totalGastadoMes();
+        BigDecimal ingresosMesActual = pagoRepository.totalRecaudadoMes(fechaActual);
+        BigDecimal egresosMesActual = gastoRepository.totalGastadoMes(fechaActual);
         
         if (ingresosMesActual == null) ingresosMesActual = BigDecimal.ZERO;
         if (egresosMesActual == null) egresosMesActual = BigDecimal.ZERO;
@@ -297,7 +305,6 @@ public class FinanzaService {
         // Ganancia mes anterior
         List<BalancePorMesDTO> historico = obtenerBalanceMeses();
         
-        LocalDate fechaActual = com.nexo.gestion.domain.CoberturaTemporal.hoy();
         int mesActual = fechaActual.getMonthValue();
         int anioActual = fechaActual.getYear();
         
@@ -343,8 +350,9 @@ public class FinanzaService {
     }
 
     public DistribucionFinanzasDTO distribucionFinanzasMensual() {
-        BigDecimal gastos = gastoRepository.totalGastadoMes();
-        BigDecimal pagos = pagoRepository.totalRecaudadoMes();
+        LocalDate hoy = reloj.hoy();
+        BigDecimal gastos = gastoRepository.totalGastadoMes(hoy);
+        BigDecimal pagos = pagoRepository.totalRecaudadoMes(hoy);
 
         return new DistribucionFinanzasDTO(pagos, gastos);
     }

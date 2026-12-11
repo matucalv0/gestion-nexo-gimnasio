@@ -1,5 +1,6 @@
 package com.nexo.gestion;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.dto.*;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.AsistenciaDiariaException;
@@ -90,7 +91,7 @@ public class AsistenciaTest {
         socioService.registrarSocio(new SocioCreateDTO(socio.getDni(), socio.getNombre(), socio.getTelefono(), socio.getEmail(), socio.getFechaNacimiento()));
 
         AsistenciaSocioIdDTO asistencia = socioService.registrarAsistencia(socio.getDni());
-        Asistencia asistencias = asistenciaRepository.findById(new AsistenciaSocioId(asistencia.dniSocio(), asistencia.fechaHora())).get();
+        Asistencia asistencias = asistenciaRepository.findById(new AsistenciaSocioId(asistencia.dniSocio(), CoberturaTemporal.instanteComercial(asistencia.fechaHora()))).get();
         assertEquals(EstadoAsistencia.PENDIENTE, asistencias.getEstadoAsistencia());
     }
 
@@ -104,14 +105,14 @@ public class AsistenciaTest {
         MembresiaDTO guardada = membresiaService.registrarMembresia(new MembresiaCreateDTO(membresia.getDuracionDias(), membresia.getPrecioSugerido(), membresia.getNombre(), membresia.getAsistenciasPorSemana(), membresia.getTipoMembresia()));
 
         socioService.asignarMembresia(socioGuardado.dni(), guardada.idMembresia());
-        SocioMembresia suscripcionGuardada = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni()).get();
+        SocioMembresia suscripcionGuardada = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni(), CoberturaTemporal.hoy()).get();
 
         suscripcionGuardada.setFechaInicio(LocalDate.of(2025, 11, 1));
         suscripcionGuardada.setFechaHasta(LocalDate.of(2025,12,1));
         socioMembresiaRepository.saveAndFlush(suscripcionGuardada);
 
         AsistenciaSocioIdDTO asistencia = socioService.registrarAsistencia(socioGuardado.dni());
-        Asistencia asistencias = asistenciaRepository.findById(new AsistenciaSocioId(asistencia.dniSocio(), asistencia.fechaHora())).get();
+        Asistencia asistencias = asistenciaRepository.findById(new AsistenciaSocioId(asistencia.dniSocio(), CoberturaTemporal.instanteComercial(asistencia.fechaHora()))).get();
         assertEquals(EstadoAsistencia.PENDIENTE, asistencias.getEstadoAsistencia());
     }
 
@@ -127,13 +128,13 @@ public class AsistenciaTest {
         socioService.asignarMembresia(socioGuardado.dni(), guardada.idMembresia());
 
         // Backdate membership so past attendances count
-        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni()).get();
-        sm.setFechaInicio(LocalDate.now().minusMonths(1));
+        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni(), CoberturaTemporal.hoy()).get();
+        sm.setFechaInicio(CoberturaTemporal.hoy().minusMonths(1));
         socioMembresiaRepository.saveAndFlush(sm);
 
         for (int i = 1; i <= 8; i++) {
             Asistencia a = new Asistencia(socio, true);
-            AsistenciaSocioId id = new AsistenciaSocioId(socio.getDni(), java.time.LocalDateTime.now().minusDays(i));
+            AsistenciaSocioId id = new AsistenciaSocioId(socio.getDni(), java.time.Instant.now().minus(java.time.Duration.ofDays(i)));
             a.setIdAsistencia(id);
             a.setEstadoAsistencia(EstadoAsistencia.VALIDA);
             asistenciaRepository.save(a);
@@ -156,14 +157,14 @@ public class AsistenciaTest {
         socioService.asignarMembresia(socioGuardado.dni(), guardada.idMembresia());
 
         // Backdate membership so past attendances count
-        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni()).get();
-        sm.setFechaInicio(LocalDate.now().minusMonths(1));
+        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni(), CoberturaTemporal.hoy()).get();
+        sm.setFechaInicio(CoberturaTemporal.hoy().minusMonths(1));
         socioMembresiaRepository.saveAndFlush(sm);
 
         int diasAtras = 1;
         while (socioService.asistenciasDisponibles(socioGuardado.dni()) > 0) {
             Asistencia a = new Asistencia(socio, true);
-            AsistenciaSocioId id = new AsistenciaSocioId(socio.getDni(), java.time.LocalDateTime.now().minusDays(diasAtras));
+            AsistenciaSocioId id = new AsistenciaSocioId(socio.getDni(), java.time.Instant.now().minus(java.time.Duration.ofDays(diasAtras)));
             a.setIdAsistencia(id);
             a.setEstadoAsistencia(EstadoAsistencia.VALIDA);
             asistenciaRepository.save(a);
@@ -209,18 +210,18 @@ public class AsistenciaTest {
         );
 
         // Membresía 1: Inicia hoy y vence en 30 días
-        SocioMembresia sm1 = new SocioMembresia(socio, membresia, LocalDate.now(), LocalDate.now().plusDays(30));
+        SocioMembresia sm1 = new SocioMembresia(socio, membresia, CoberturaTemporal.hoy(), CoberturaTemporal.hoy().plusDays(30));
         socioMembresiaRepository.saveAndFlush(sm1);
 
         // Membresía 2 (encadenada a futuro): Inicia en 31 días y vence en 60 días
-        SocioMembresia sm2 = new SocioMembresia(socio, membresia, LocalDate.now().plusDays(31), LocalDate.now().plusDays(60));
+        SocioMembresia sm2 = new SocioMembresia(socio, membresia, CoberturaTemporal.hoy().plusDays(31), CoberturaTemporal.hoy().plusDays(60));
         socioMembresiaRepository.saveAndFlush(sm2);
 
         // Verificar que la membresía activa HOY es la primera (que cubre hoy)
-        Optional<SocioMembresia> activaHoyOpt = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni());
+        Optional<SocioMembresia> activaHoyOpt = socioMembresiaRepository.findActivaBySocio(socioGuardado.dni(), CoberturaTemporal.hoy());
         assertTrue(activaHoyOpt.isPresent());
         assertEquals(sm1.getIdSm(), activaHoyOpt.get().getIdSm());
-        assertTrue(activaHoyOpt.get().cubre(LocalDate.now()));
+        assertTrue(activaHoyOpt.get().cubre(CoberturaTemporal.hoy()));
 
         // Verificar asistencias disponibles (ilimitadas para pase libre)
         int disponibles = socioService.asistenciasDisponibles(socioGuardado.dni());
@@ -229,14 +230,14 @@ public class AsistenciaTest {
         // Registrar asistencia: NO debe lanzar MembresiaVencidaException y debe quedar como VALIDA
         AsistenciaSocioIdDTO asistencia = socioService.registrarAsistencia(socioGuardado.dni());
         assertNotNull(asistencia);
-        Asistencia asistenciaDB = asistenciaRepository.findById(new AsistenciaSocioId(asistencia.dniSocio(), asistencia.fechaHora())).get();
+        Asistencia asistenciaDB = asistenciaRepository.findById(new AsistenciaSocioId(asistencia.dniSocio(), CoberturaTemporal.instanteComercial(asistencia.fechaHora()))).get();
         assertEquals(EstadoAsistencia.VALIDA, asistenciaDB.getEstadoAsistencia());
 
         // Verificar membresia vigente DTO (debe tener el nombre del plan y la fecha de vencimiento total encadenada)
         MembresiaVigenteDTO vigenteDTO = socioService.membresiaVigenteSocio(socioGuardado.dni());
         assertNotNull(vigenteDTO);
         assertEquals("Plan Pase Libre", vigenteDTO.tipo());
-        assertEquals(LocalDate.now().plusDays(60), vigenteDTO.vencimiento());
+        assertEquals(CoberturaTemporal.hoy().plusDays(60), vigenteDTO.vencimiento());
 
         // Verificar días restantes calculados contra la fecha máxima encadenada
         Integer diasRestantes = socioService.diasParaVencimientoMembresiaVigente(socioGuardado.dni());

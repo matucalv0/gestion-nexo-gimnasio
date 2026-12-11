@@ -1,6 +1,7 @@
 package com.nexo.gestion.entity;
 
 import jakarta.persistence.*;
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.dto.ModalidadInicio;
 
 import java.math.BigDecimal;
@@ -122,7 +123,7 @@ public class SocioMembresia {
         this.precio = membresia.getPrecioSugerido();
         this.socio = socio;
         this.membresia = membresia;
-        this.fechaInicio = LocalDate.now();
+        this.fechaInicio = CoberturaTemporal.hoy();
         this.fechaHasta = fechaInicio.plusDays(membresia.getDuracionDias());
         this.activo = true;
     }

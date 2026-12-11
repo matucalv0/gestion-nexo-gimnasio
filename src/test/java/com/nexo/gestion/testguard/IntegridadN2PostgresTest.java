@@ -314,8 +314,10 @@ class IntegridadN2PostgresTest {
 
     private void notificaciones(ApplicationContext contexto) throws Exception {
         var email = mock(EmailService.class);
-        var job = new MembresiaNotificacionJob(contexto.getBean(SocioMembresiaRepository.class), email);
-        var mvc = mvc(new NotificacionController(email, job));
+        var job = new MembresiaNotificacionJob(contexto.getBean(SocioMembresiaRepository.class), email,
+                contexto.getBean(com.nexo.gestion.domain.RelojComercial.class));
+        var mvc = mvc(new NotificacionController(email, job,
+                new com.nexo.gestion.domain.RelojComercial(java.time.Clock.systemUTC())));
         var enEnvio = new CountDownLatch(1);
         var liberar = new CountDownLatch(1);
         when(email.enviarMailHtml(eq("n2-4@example.invalid"), anyString(), isNull())).thenAnswer(invocacion -> {

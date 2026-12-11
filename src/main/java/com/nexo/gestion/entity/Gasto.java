@@ -1,5 +1,6 @@
 package com.nexo.gestion.entity;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -50,7 +51,7 @@ public class Gasto {
         this.proveedor = proveedor;
         this.medioPago = medioPago;
         this.idempotencyKey = idempotencyKey;
-        this.fecha = LocalDateTime.now();
+        this.fecha = CoberturaTemporal.horaComercial(java.time.Instant.now());
         this.activo = true;
     }
 

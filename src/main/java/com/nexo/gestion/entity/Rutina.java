@@ -1,6 +1,7 @@
 package com.nexo.gestion.entity;
 
 import com.fasterxml.jackson.annotation.JsonManagedReference;
+import com.nexo.gestion.domain.CoberturaTemporal;
 import jakarta.persistence.*;
 
 import java.time.LocalDate;
@@ -61,7 +62,7 @@ public class Rutina {
         this.descripcion = descripcion;
         this.empleado = empleado;
         this.socio = socio;
-        this.fecha = LocalDate.now();
+        this.fecha = CoberturaTemporal.hoy();
     }
 
     public Integer getIdRutina() {

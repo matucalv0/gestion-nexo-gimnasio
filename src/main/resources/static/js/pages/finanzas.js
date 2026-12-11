@@ -12,6 +12,7 @@ import {
   formatDate,
 } from "./finanzas/formatters.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
+import { fechaComercialISO } from "../utils/date-utils.js";
 import {
   detalleRowIds,
   movimientoMainRowHtml,
@@ -79,13 +80,13 @@ export function init() {
   setEvolucionLoading(true);
   setError(null);
 
-  const hoy = new Date();
-  const hace30dias = new Date();
-  hace30dias.setDate(hoy.getDate() - 30);
+  const hoyISO = fechaComercialISO();
+  const hasta = new Date(`${hoyISO}T12:00:00Z`);
+  const desde = new Date(hasta);
+  desde.setUTCDate(desde.getUTCDate() - 30);
 
-  if (dom.filtroHasta) dom.filtroHasta.value = hoy.toISOString().split("T")[0];
-  if (dom.filtroDesde)
-    dom.filtroDesde.value = hace30dias.toISOString().split("T")[0];
+  if (dom.filtroHasta) dom.filtroHasta.value = hoyISO;
+  if (dom.filtroDesde) dom.filtroDesde.value = desde.toISOString().slice(0, 10);
 
   updateFiltrosBanner();
 

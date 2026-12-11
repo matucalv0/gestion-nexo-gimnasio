@@ -3,17 +3,21 @@ package com.nexo.gestion.entity;
 import jakarta.persistence.Embeddable;
 
 import java.io.Serializable;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Objects;
 
 @Embeddable
 public class AsistenciaSocioId implements Serializable {
     private String dniSocio;
-    private LocalDateTime fechaHora;
+    /**
+     * Instante real de la asistencia. La columna es timestamptz: guardar un
+     * {@link Instant} evita que la JVM o la sesión de PostgreSQL desplacen el valor.
+     */
+    private Instant fechaHora;
 
     public AsistenciaSocioId(){}
 
-    public AsistenciaSocioId(String dni, LocalDateTime fechaHora){
+    public AsistenciaSocioId(String dni, Instant fechaHora){
         this.dniSocio = dni;
         this.fechaHora = fechaHora;
     }
@@ -39,11 +43,11 @@ public class AsistenciaSocioId implements Serializable {
         return Objects.hash(dniSocio, fechaHora);
     }
 
-    public LocalDateTime getFechaHora() {
+    public Instant getFechaHora() {
         return fechaHora;
     }
 
-    public void setFechaHora(LocalDateTime fechaHora) {
+    public void setFechaHora(Instant fechaHora) {
         this.fechaHora = fechaHora;
     }
 

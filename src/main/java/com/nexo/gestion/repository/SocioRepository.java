@@ -269,13 +269,12 @@ public interface SocioRepository extends JpaRepository<Socio, String> {
             value = """
                     SELECT COUNT(*)
                     FROM asistencia a
-                    WHERE a.fecha_hora >= CURRENT_DATE
-                      AND a.fecha_hora < CURRENT_DATE + INTERVAL '1 day'
+                    WHERE fecha_arg(a.fecha_hora) = :fecha
                       AND a.dni = :dni
                     """,
             nativeQuery = true
     )
-    Long asististenciasHoy(@Param("dni") String dni);
+    Long asistenciasEnFecha(@Param("dni") String dni, @Param("fecha") LocalDate fecha);
 
 
     boolean existsByEmail(String email);

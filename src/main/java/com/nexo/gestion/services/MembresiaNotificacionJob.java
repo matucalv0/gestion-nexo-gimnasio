@@ -1,6 +1,6 @@
 package com.nexo.gestion.services;
 
-import com.nexo.gestion.domain.CoberturaTemporal;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.entity.Membresia;
 import com.nexo.gestion.entity.Socio;
 import com.nexo.gestion.entity.SocioMembresia;
@@ -25,21 +25,24 @@ public class MembresiaNotificacionJob {
 
     private final SocioMembresiaRepository socioMembresiaRepository;
     private final EmailService emailService;
+    private final RelojComercial reloj;
     private final AtomicBoolean enCurso = new AtomicBoolean();
     private final Set<String> avisosPorVencer = new HashSet<>();
     private final Set<String> avisosVencidos = new HashSet<>();
     private LocalDate ultimaFecha;
 
-    public MembresiaNotificacionJob(SocioMembresiaRepository socioMembresiaRepository, EmailService emailService) {
+    public MembresiaNotificacionJob(SocioMembresiaRepository socioMembresiaRepository, EmailService emailService,
+                                    RelojComercial reloj) {
         this.socioMembresiaRepository = socioMembresiaRepository;
         this.emailService = emailService;
+        this.reloj = reloj;
     }
 
     /**
      * Cron programado para ejecutarse todos los días a las 09:00 AM.
      * Revisa membresías por vencer en 3 días y membresías que vencieron ayer.
      */
-    @Scheduled(cron = "${cron.membresia.notificacion:0 0 9 * * *}")
+    @Scheduled(cron = "${cron.membresia.notificacion:0 0 9 * * *}", zone = "America/Argentina/Buenos_Aires")
     @Transactional(readOnly = true)
     public void ejecutarNotificacionesDiarias() {
         log.info("=== [CRON] Iniciando proceso diario de notificaciones de membresías ===");
@@ -52,7 +55,7 @@ public class MembresiaNotificacionJob {
     public record ResultadoCorrida(LocalDate fecha, int enviadosPorVencer, int enviadosVencidos) {}
 
     public ResultadoCorrida ejecutarCorridaDiaria() {
-        return ejecutarCorridaDiaria(CoberturaTemporal::hoy);
+        return ejecutarCorridaDiaria(reloj::hoy);
     }
 
     ResultadoCorrida ejecutarCorridaDiaria(Supplier<LocalDate> fechaComercial) {

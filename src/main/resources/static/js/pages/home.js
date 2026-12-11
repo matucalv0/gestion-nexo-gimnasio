@@ -2,6 +2,7 @@ import { checkAuth, logout } from "../auth/auth.js";
 import { authFetch } from "../api/api.js";
 import { Alerta } from "../ui/alerta.js";
 import { navigateTo, getRouteParams } from "../utils/navigate.js";
+import { fechaComercialISO } from "../utils/date-utils.js";
 
 checkAuth();
 
@@ -56,35 +57,19 @@ function actualizarVistaRecaudacion() {
 export function init() {
   const go = (page) => navigateTo(page.replace(".html", ""));
 
-  // ===== HEADER: fecha contextual =====
+  // ===== HEADER: fecha contextual (siempre en hora comercial argentina) =====
   const headerSaludo = document.getElementById("headerSaludo");
   if (headerSaludo) {
-    const ahora = new Date();
-    const diasSemana = [
-      "Domingo",
-      "Lunes",
-      "Martes",
-      "Miércoles",
-      "Jueves",
-      "Viernes",
-      "Sábado",
-    ];
-    const meses = [
-      "ene",
-      "feb",
-      "mar",
-      "abr",
-      "may",
-      "jun",
-      "jul",
-      "ago",
-      "sep",
-      "oct",
-      "nov",
-      "dic",
-    ];
-    const dia = diasSemana[ahora.getDay()];
-    const fecha = `${ahora.getDate()} ${meses[ahora.getMonth()]}`;
+    const partes = new Intl.DateTimeFormat("es-AR", {
+      timeZone: "America/Argentina/Buenos_Aires",
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+    }).formatToParts(new Date());
+    const valor = (tipo) => partes.find((p) => p.type === tipo)?.value ?? "";
+    const diaCrudo = valor("weekday");
+    const dia = diaCrudo.charAt(0).toUpperCase() + diaCrudo.slice(1);
+    const fecha = `${valor("day")} ${valor("month").replace(".", "")}`;
     headerSaludo.textContent = `${dia} ${fecha} · NEXO`;
   }
 
@@ -401,7 +386,7 @@ async function cargarUltimasAsistencias() {
   if (!lista) return;
 
   try {
-    const hoy = new Date().toISOString().split("T")[0];
+    const hoy = fechaComercialISO();
     const res = await authFetch(
       `/asistencias?page=0&size=8&desde=${hoy}&hasta=${hoy}`,
     );

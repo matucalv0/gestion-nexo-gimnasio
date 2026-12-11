@@ -1,6 +1,7 @@
 package com.nexo.gestion.controller;
 
 import com.nexo.gestion.dto.*;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.services.SocioService;
 import com.nexo.gestion.services.PagoService;
 import com.nexo.gestion.services.FinanzaService;
@@ -21,11 +22,14 @@ public class ExportController {
     private final SocioService socioService;
     private final PagoService pagoService;
     private final FinanzaService finanzaService;
+    private final RelojComercial reloj;
 
-    public ExportController(SocioService socioService, PagoService pagoService, FinanzaService finanzaService) {
+    public ExportController(SocioService socioService, PagoService pagoService, FinanzaService finanzaService,
+            RelojComercial reloj) {
         this.socioService = socioService;
         this.pagoService = pagoService;
         this.finanzaService = finanzaService;
+        this.reloj = reloj;
     }
 
     @PreAuthorize("hasRole('ADMIN')")
@@ -50,7 +54,7 @@ public class ExportController {
             csv.append("\n");
         }
 
-        String filename = "socios_" + LocalDate.now().format(DateTimeFormatter.ISO_DATE) + ".csv";
+        String filename = "socios_" + reloj.hoy().format(DateTimeFormatter.ISO_DATE) + ".csv";
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
@@ -64,7 +68,7 @@ public class ExportController {
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate hasta) {
 
-        if (hasta == null) hasta = LocalDate.now();
+        if (hasta == null) hasta = reloj.hoy();
         if (desde == null) desde = hasta.minusMonths(1);
 
         PageResponseDTO<PagoDTO> pagos = pagoService.buscarPagosPaginados(0, 10000, desde, hasta);
@@ -106,7 +110,7 @@ public class ExportController {
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate hasta) {
 
-        if (hasta == null) hasta = LocalDate.now();
+        if (hasta == null) hasta = reloj.hoy();
         if (desde == null) desde = hasta.minusMonths(1);
 
         PageResponseDTO<MovimientoFinancieroDTO> movimientos = finanzaService.buscarMovimientosPaginados(0, 10000, desde, hasta);

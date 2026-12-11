@@ -35,3 +35,4 @@ build/
 .agents
 skills-lock.json
 .env
+.commandcode/

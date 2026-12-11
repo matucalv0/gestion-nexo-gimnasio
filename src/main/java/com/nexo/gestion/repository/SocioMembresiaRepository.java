@@ -18,21 +18,21 @@ SELECT MAX(sm.fechaHasta)
 FROM SocioMembresia sm
 WHERE sm.socio.dni = :dni
 AND sm.activo = true
-AND sm.fechaHasta >= CURRENT_DATE
+AND sm.fechaHasta >= :hoy
 """)
-    LocalDate findUltimoVencimientoVigente(String dni);
+    LocalDate findUltimoVencimientoVigente(@Param("dni") String dni, @Param("hoy") LocalDate hoy);
 
     @Query(value = """
     SELECT *
     FROM socio_membresia sm
     WHERE sm.dni_socio = :dni
       AND sm.activo = true
-      AND sm.fecha_inicio <= CURRENT_DATE
-      AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= CURRENT_DATE)
+      AND sm.fecha_inicio <= :hoy
+      AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy)
     ORDER BY sm.fecha_hasta DESC NULLS FIRST, sm.fecha_inicio DESC
     LIMIT 1
 """, nativeQuery = true)
-    Optional<SocioMembresia> findActivaBySocio(String dni);
+    Optional<SocioMembresia> findActivaBySocio(@Param("dni") String dni, @Param("hoy") LocalDate hoy);
 
 
     @Query("""
@@ -40,9 +40,9 @@ SELECT MAX(sm.fechaHasta)
 FROM SocioMembresia sm
 WHERE sm.socio.dni = :dni
 AND sm.activo = true
-AND sm.fechaHasta >= CURRENT_DATE
+AND sm.fechaHasta >= :hoy
 """)
-    LocalDate findUltimoVencimiento(String dni);
+    LocalDate findUltimoVencimiento(@Param("dni") String dni, @Param("hoy") LocalDate hoy);
 
     @Query("""
     SELECT MAX(sm.fechaHasta)
@@ -124,34 +124,35 @@ AND sm.fechaHasta >= CURRENT_DATE
 
 
     @Query(value = """
-            SELECT SM.FECHA_HASTA - CURRENT_DATE FROM SOCIO_MEMBRESIA SM
+            SELECT SM.FECHA_HASTA - CAST(:hoy AS date) FROM SOCIO_MEMBRESIA SM
             WHERE SM.ID_SM = :id_sm  AND SM.DNI_SOCIO = :dni
             """, nativeQuery = true)
 
-    Integer cantidadDiasParaVencimiento(@Param("dni") String dni, @Param("id_sm") Integer idMembresiaVigente);
+    Integer cantidadDiasParaVencimiento(@Param("dni") String dni, @Param("id_sm") Integer idMembresiaVigente,
+                                        @Param("hoy") LocalDate hoy);
 
     @Query(value = """
         SELECT COUNT(DISTINCT sm.dni_socio)
         FROM socio_membresia sm
         WHERE sm.activo = true
-          AND sm.fecha_inicio <  date_trunc('month', CURRENT_DATE)
+          AND sm.fecha_inicio <  date_trunc('month', CAST(:hoy AS date))
           AND (sm.fecha_hasta IS NULL 
-               OR sm.fecha_hasta >= date_trunc('month', CURRENT_DATE - INTERVAL '1 month'));
+               OR sm.fecha_hasta >= date_trunc('month', CAST(:hoy AS date) - INTERVAL '1 month'));
         
         """, nativeQuery = true)
-    Integer sociosActivosMesAnterior();
+    Integer sociosActivosMesAnterior(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
         SELECT COUNT(DISTINCT sm.dni_socio)
         FROM socio_membresia sm
         WHERE sm.activo = true
-          AND sm.fecha_inicio <  CURRENT_DATE + INTERVAL '1 day'
+          AND sm.fecha_inicio <  CAST(:hoy AS date) + INTERVAL '1 day'
           AND (sm.fecha_hasta IS NULL\s
-               OR sm.fecha_hasta >= date_trunc('month', CURRENT_DATE));
+               OR sm.fecha_hasta >= date_trunc('month', CAST(:hoy AS date)));
         
         """, nativeQuery = true)
 
-    Integer sociosActivosEnElMesActual();
+    Integer sociosActivosEnElMesActual(@Param("hoy") LocalDate hoy);
 
     @Query(value = """
         SELECT EXISTS (
@@ -159,12 +160,12 @@ AND sm.fechaHasta >= CURRENT_DATE
             FROM socio_membresia sm
             WHERE sm.dni_socio = :dni
               AND sm.activo = true
-              AND sm.fecha_inicio < CURRENT_DATE + INTERVAL '1 day'
+              AND sm.fecha_inicio < CAST(:hoy AS date) + INTERVAL '1 day'
               AND (sm.fecha_hasta IS NULL
-                   OR sm.fecha_hasta >= date_trunc('month', CURRENT_DATE))
+                   OR sm.fecha_hasta >= date_trunc('month', CAST(:hoy AS date)))
         )
         """, nativeQuery = true)
-    Boolean estaActivoEnElMesActual(@Param("dni") String dni);
+    Boolean estaActivoEnElMesActual(@Param("dni") String dni, @Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT EXISTS (
@@ -172,15 +173,15 @@ AND sm.fechaHasta >= CURRENT_DATE
                 FROM socio_membresia sm
                 WHERE sm.dni_socio = :dni
                   AND sm.activo = true
-                  AND sm.fecha_inicio <= CURRENT_DATE
+                  AND sm.fecha_inicio <= :hoy
                   AND (
                       sm.fecha_hasta IS NULL
-                      OR sm.fecha_hasta >= CURRENT_DATE
+                      OR sm.fecha_hasta >= :hoy
                   )
             )
             
             """, nativeQuery = true)
-    Boolean estaActivoHoy(@Param("dni") String dni);
+    Boolean estaActivoHoy(@Param("dni") String dni, @Param("hoy") LocalDate hoy);
 
     @Query(value = """
             SELECT EXISTS (SELECT 1 FROM socio_membresia WHERE dni_socio = :dni AND activo
@@ -195,14 +196,15 @@ AND sm.fechaHasta >= CURRENT_DATE
                 FROM socio_membresia sm
                 WHERE sm.dni_socio = :dni
                   AND sm.activo = true
-                  AND sm.fecha_inicio <= CURRENT_DATE
+                  AND sm.fecha_inicio <= :hoy
                   AND (
                       sm.fecha_hasta IS NULL
-                      OR sm.fecha_hasta >= CURRENT_DATE - :diasGracia
+                      OR sm.fecha_hasta >= CAST(:hoy AS date) - :diasGracia
                   )
             )
             """, nativeQuery = true)
-    Boolean estaActivoConGracia(@Param("dni") String dni, @Param("diasGracia") int diasGracia);
+    Boolean estaActivoConGracia(@Param("dni") String dni, @Param("diasGracia") int diasGracia,
+                                @Param("hoy") LocalDate hoy);
 
     // Verificar si la membresía está en período de gracia (vencida pero dentro del período)
     @Query(value = """
@@ -211,11 +213,12 @@ AND sm.fechaHasta >= CURRENT_DATE
                 FROM socio_membresia sm
                 WHERE sm.dni_socio = :dni
                   AND sm.activo = true
-                  AND sm.fecha_hasta < CURRENT_DATE
-                  AND sm.fecha_hasta >= CURRENT_DATE - :diasGracia
+                  AND sm.fecha_hasta < :hoy
+                  AND sm.fecha_hasta >= CAST(:hoy AS date) - :diasGracia
             )
             """, nativeQuery = true)
-    Boolean estaEnPeriodoGracia(@Param("dni") String dni, @Param("diasGracia") int diasGracia);
+    Boolean estaEnPeriodoGracia(@Param("dni") String dni, @Param("diasGracia") int diasGracia,
+                                @Param("hoy") LocalDate hoy);
 
     // Socios con membresía activa pero sin asistencias recientes
     @Query(value = """
@@ -223,19 +226,19 @@ AND sm.fechaHasta >= CURRENT_DATE
             s.dni,
             s.nombre,
             s.telefono,
-            COALESCE(CURRENT_DATE - MAX(a.fecha_hora::date), 999) as dias_sin_asistir,
-            MAX(a.fecha_hora::date) as ultima_asistencia
+            COALESCE(CAST(:hoy AS date) - MAX(fecha_arg(a.fecha_hora)), 999) as dias_sin_asistir,
+            MAX(fecha_arg(a.fecha_hora)) as ultima_asistencia
         FROM socio s
         INNER JOIN socio_membresia sm ON s.dni = sm.dni_socio
         LEFT JOIN asistencia a ON s.dni = a.dni
         WHERE sm.activo = true
-          AND sm.fecha_inicio <= CURRENT_DATE
-          AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= CURRENT_DATE)
+          AND sm.fecha_inicio <= :hoy
+          AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy)
         GROUP BY s.dni, s.nombre, s.telefono
-        HAVING COALESCE(CURRENT_DATE - MAX(a.fecha_hora::date), 999) >= :dias
+        HAVING COALESCE(CAST(:hoy AS date) - MAX(fecha_arg(a.fecha_hora)), 999) >= :dias
         ORDER BY dias_sin_asistir DESC
         """, nativeQuery = true)
-    List<Object[]> sociosActivosSinAsistencia(@Param("dias") Integer dias);
+    List<Object[]> sociosActivosSinAsistencia(@Param("dias") Integer dias, @Param("hoy") LocalDate hoy);
 
     // Un fin continuo cercano necesita, como mínimo, un período vigente que venza en el rango.
     @Query(value = """
@@ -260,21 +263,21 @@ AND sm.fechaHasta >= CURRENT_DATE
         FROM socio_membresia sm
         WHERE sm.dni_socio IN :dnis
           AND sm.activo = true
-          AND sm.fecha_inicio < CURRENT_DATE + INTERVAL '1 day'
+          AND sm.fecha_inicio < CAST(:hoy AS date) + INTERVAL '1 day'
           AND (sm.fecha_hasta IS NULL
-               OR sm.fecha_hasta >= date_trunc('month', CURRENT_DATE))
+               OR sm.fecha_hasta >= date_trunc('month', CAST(:hoy AS date)))
         """, nativeQuery = true)
-    List<String> findDnisActivosEnElMes(@Param("dnis") List<String> dnis);
+    List<String> findDnisActivosEnElMes(@Param("dnis") List<String> dnis, @Param("hoy") LocalDate hoy);
 
     @Query(value = """
         SELECT DISTINCT sm.dni_socio
         FROM socio_membresia sm
         WHERE sm.dni_socio IN :dnis
           AND sm.activo = true
-          AND sm.fecha_inicio <= CURRENT_DATE
-          AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= CURRENT_DATE)
+          AND sm.fecha_inicio <= :hoy
+          AND (sm.fecha_hasta IS NULL OR sm.fecha_hasta >= :hoy)
         """, nativeQuery = true)
-    List<String> findDnisActivosHoy(@Param("dnis") List<String> dnis);
+    List<String> findDnisActivosHoy(@Param("dnis") List<String> dnis, @Param("hoy") LocalDate hoy);
 
     // Membresías que vencen en una fecha exacta y el socio no renovó (sin membresías con fecha posterior)
     @Query("""

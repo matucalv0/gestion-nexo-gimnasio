@@ -23,7 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class MembresiaNotificacionConcurrenciaTest {
     private final SocioMembresiaRepository repo = mock(SocioMembresiaRepository.class);
     private final EmailService correo = mock(EmailService.class);
-    private final MembresiaNotificacionJob job = new MembresiaNotificacionJob(repo, correo);
+    private final MembresiaNotificacionJob job = new MembresiaNotificacionJob(repo, correo,
+            new com.nexo.gestion.domain.RelojComercial(java.time.Clock.systemUTC()));
 
     @Test
     void manualRechazadoDuranteSegundaFaseNoConsultaNiEnvia() throws Exception {
@@ -37,7 +38,8 @@ class MembresiaNotificacionConcurrenciaTest {
             return List.of();
         });
         when(correo.enviarMailHtml(anyString(), anyString(), isNull())).thenReturn(true);
-        var mvc = MockMvcBuilders.standaloneSetup(new NotificacionController(correo, job))
+        var mvc = MockMvcBuilders.standaloneSetup(new NotificacionController(correo, job,
+                        new com.nexo.gestion.domain.RelojComercial(java.time.Clock.systemUTC())))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
 
         var executor = Executors.newSingleThreadExecutor();

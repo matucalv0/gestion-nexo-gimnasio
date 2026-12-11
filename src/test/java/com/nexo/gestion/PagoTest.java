@@ -1,5 +1,6 @@
 package com.nexo.gestion;
 
+import com.nexo.gestion.domain.CoberturaTemporal;
 import com.nexo.gestion.dto.*;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.MasDeUnaMembresiaEnDetalleException;
@@ -154,7 +155,7 @@ public class PagoTest {
 
         MembresiaVigenteDTO membresiaVigente = socioService.membresiaVigenteSocio(socioGuardado.dni());
 
-        assertEquals(LocalDate.now().plusDays(guardada.duracionDias()), membresiaVigente.vencimiento());
+        assertEquals(CoberturaTemporal.hoy().plusDays(guardada.duracionDias()), membresiaVigente.vencimiento());
     }
 
     @Test
@@ -365,7 +366,7 @@ public class PagoTest {
         SocioMembresia primera =
                 socioMembresiaRepository.findBySocioDniOrderByFechaInicioAsc(socio.dni()).get(0);
 
-        primera.setFechaHasta(LocalDate.now().minusDays(1));
+        primera.setFechaHasta(CoberturaTemporal.hoy().minusDays(1));
         socioMembresiaRepository.save(primera);
 
         // Segundo pago
@@ -388,7 +389,7 @@ public class PagoTest {
         SocioMembresia nueva =
                 socioMembresiaRepository.findBySocioDniOrderByFechaInicioAsc(socio.dni()).get(1);
 
-        assertEquals(LocalDate.now(), nueva.getFechaInicio());
+        assertEquals(CoberturaTemporal.hoy(), nueva.getFechaInicio());
     }
 
     @Test
@@ -510,7 +511,7 @@ public class PagoTest {
 
         // 2. Registrar asistencia old manually (truncated to seconds for consistency)
         java.time.LocalDateTime fechaVieja = java.time.LocalDateTime.now().minusDays(3).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        AsistenciaSocioId idViejo = new AsistenciaSocioId(socio.getDni(), fechaVieja);
+        AsistenciaSocioId idViejo = new AsistenciaSocioId(socio.getDni(), fechaVieja.atZone(CoberturaTemporal.ZONA_COMERCIAL).toInstant());
         Asistencia asistenciaVieja = new Asistencia(socio, false);
         asistenciaVieja.setIdAsistencia(idViejo);
         asistenciaRepository.saveAndFlush(asistenciaVieja);
@@ -519,7 +520,7 @@ public class PagoTest {
         MembresiaDTO membresia = membresiaService.registrarMembresia(new MembresiaCreateDTO(30, new BigDecimal("50000"), "Plan Test", 30, TipoMembresia.MUSCULACION));
         MedioPagoDTO medioPago = medioPagoService.registrarMedioPago(new MedioPagoDTO("MP_" + UUID.randomUUID().toString().substring(0, 8)));
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("Vendedor"));
-        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("11122233", "Vendedor", "111", "vend@test.com", LocalDate.now(), true, puesto.idPuesto()));
+        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("11122233", "Vendedor", "111", "vend@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto()));
 
         pagoService.crearPago(new PagoCreateDTO(
                 EstadoPago.PAGADO,
@@ -530,8 +531,8 @@ public class PagoTest {
         ));
 
         // 4. Verificar que la membresia arranca el dia de la asistencia
-        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni()).get();
-        assertEquals(LocalDate.now().minusDays(3), sm.getFechaInicio());
+        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni(), CoberturaTemporal.hoy()).get();
+        assertEquals(CoberturaTemporal.hoy().minusDays(3), sm.getFechaInicio());
 
         // 5. Verificar que la asistencia paso a VALIDA (usando count de pendientes)
         Integer pendientes = asistenciaRepository.asistenciasPendientesSocio(socio.getDni());
@@ -548,7 +549,7 @@ public class PagoTest {
 
         // 2. Registrar asistencia de hace 60 días (fuera del rango de un plan de 30 días)
         java.time.LocalDateTime fechaVieja = java.time.LocalDateTime.now().minusDays(60).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        AsistenciaSocioId idMuyViejo = new AsistenciaSocioId(socio.getDni(), fechaVieja);
+        AsistenciaSocioId idMuyViejo = new AsistenciaSocioId(socio.getDni(), fechaVieja.atZone(CoberturaTemporal.ZONA_COMERCIAL).toInstant());
         Asistencia asistenciaMuyVieja = new Asistencia(socio, false);
         asistenciaMuyVieja.setIdAsistencia(idMuyViejo);
         asistenciaRepository.saveAndFlush(asistenciaMuyVieja);
@@ -557,7 +558,7 @@ public class PagoTest {
         MembresiaDTO membresia = membresiaService.registrarMembresia(new MembresiaCreateDTO(30, new BigDecimal("50000"), "Plan 30 dias", 30, TipoMembresia.MUSCULACION));
         MedioPagoDTO medioPago = medioPagoService.registrarMedioPago(new MedioPagoDTO("MP_" + UUID.randomUUID().toString().substring(0, 8)));
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("Recepcion"));
-        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("22233344", "Recep", "222", "recep@test.com", LocalDate.now(), true, puesto.idPuesto()));
+        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("22233344", "Recep", "222", "recep@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto()));
 
         pagoService.crearPago(new PagoCreateDTO(
                 EstadoPago.PAGADO,
@@ -568,9 +569,8 @@ public class PagoTest {
         ));
 
         // 4. Verificar que la membresia arranca HOY (no hace 60 días)
-        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni()).get();
-        assertEquals(LocalDate.now(), sm.getFechaInicio(), 
-            "La membresía debería arrancar hoy porque la asistencia pendiente está fuera del rango");
+        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni(), CoberturaTemporal.hoy()).get();
+        assertEquals(CoberturaTemporal.hoy(), sm.getFechaInicio(),`r`n            "La membresía debería arrancar hoy porque la asistencia pendiente está fuera del rango");
 
         // 5. La asistencia vieja debería seguir PENDIENTE (verificar con count)
         Integer pendientes = asistenciaRepository.asistenciasPendientesSocio(socio.getDni());
@@ -588,14 +588,14 @@ public class PagoTest {
 
         // 2. Registrar asistencia vieja (60 días - fuera del rango)
         java.time.LocalDateTime fechaVieja = java.time.LocalDateTime.now().minusDays(60).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        AsistenciaSocioId idVieja = new AsistenciaSocioId(socio.getDni(), fechaVieja);
+        AsistenciaSocioId idVieja = new AsistenciaSocioId(socio.getDni(), fechaVieja.atZone(CoberturaTemporal.ZONA_COMERCIAL).toInstant());
         Asistencia asistenciaVieja = new Asistencia(socio, false);
         asistenciaVieja.setIdAsistencia(idVieja);
         asistenciaRepository.saveAndFlush(asistenciaVieja);
 
         // 3. Registrar asistencia reciente (5 días - dentro del rango)
         java.time.LocalDateTime fechaReciente = java.time.LocalDateTime.now().minusDays(5).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        AsistenciaSocioId idReciente = new AsistenciaSocioId(socio.getDni(), fechaReciente);
+        AsistenciaSocioId idReciente = new AsistenciaSocioId(socio.getDni(), fechaReciente.atZone(CoberturaTemporal.ZONA_COMERCIAL).toInstant());
         Asistencia asistenciaReciente = new Asistencia(socio, false);
         asistenciaReciente.setIdAsistencia(idReciente);
         asistenciaRepository.saveAndFlush(asistenciaReciente);
@@ -604,7 +604,7 @@ public class PagoTest {
         MembresiaDTO membresia = membresiaService.registrarMembresia(new MembresiaCreateDTO(30, new BigDecimal("60000"), "Plan Mixto", 30, TipoMembresia.MUSCULACION));
         MedioPagoDTO medioPago = medioPagoService.registrarMedioPago(new MedioPagoDTO("MP_" + UUID.randomUUID().toString().substring(0, 8)));
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("Caja"));
-        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("33344455", "Cajero", "333", "caja@test.com", LocalDate.now(), true, puesto.idPuesto()));
+        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("33344455", "Cajero", "333", "caja@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto()));
 
         pagoService.crearPago(new PagoCreateDTO(
                 EstadoPago.PAGADO,
@@ -615,9 +615,8 @@ public class PagoTest {
         ));
 
         // 5. Verificar que la membresia arranca hace 5 días (la reciente, no la vieja)
-        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni()).get();
-        assertEquals(LocalDate.now().minusDays(5), sm.getFechaInicio(), 
-            "La membresía debería arrancar desde la asistencia reciente (5 días atrás)");
+        SocioMembresia sm = socioMembresiaRepository.findActivaBySocio(socio.getDni(), CoberturaTemporal.hoy()).get();
+        assertEquals(CoberturaTemporal.hoy().minusDays(5), sm.getFechaInicio(),`r`n            "La membresía debería arrancar desde la asistencia reciente (5 días atrás)");
 
         // 6. Solo debe quedar 1 asistencia pendiente (la vieja de 60 días)
         Integer pendientes = asistenciaRepository.asistenciasPendientesSocio(socio.getDni());
@@ -633,7 +632,7 @@ public class PagoTest {
         MedioPagoDTO medioPago = medioPagoService.registrarMedioPago(new MedioPagoDTO("TEST_MP"));
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("TestPuesto"));
         EmpleadoDTO empleado = empleadoService.registrarEmpleado(
-            new EmpleadoDTO("99999999", "Test", "111", "test@test.com", LocalDate.now(), true, puesto.idPuesto())
+            new EmpleadoDTO("99999999", "Test", "111", "test@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto())
         );
         MembresiaDTO membresia = membresiaService.registrarMembresia(
             new MembresiaCreateDTO(30, new BigDecimal("10000"), "Test", 2, TipoMembresia.MUSCULACION)
@@ -659,7 +658,7 @@ public class PagoTest {
         );
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("TestPuesto2"));
         EmpleadoDTO empleado = empleadoService.registrarEmpleado(
-            new EmpleadoDTO("88886666", "Test2", "222", "test2@test.com", LocalDate.now(), true, puesto.idPuesto())
+            new EmpleadoDTO("88886666", "Test2", "222", "test2@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto())
         );
         MembresiaDTO membresia = membresiaService.registrarMembresia(
             new MembresiaCreateDTO(30, new BigDecimal("10000"), "Test2", 2, TipoMembresia.MUSCULACION)
@@ -709,7 +708,7 @@ public class PagoTest {
         MedioPagoDTO medioPago = medioPagoService.registrarMedioPago(new MedioPagoDTO("TEST_MP3"));
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("TestPuesto3"));
         EmpleadoDTO empleado = empleadoService.registrarEmpleado(
-            new EmpleadoDTO("66664444", "Test3", "333", "test3@test.com", LocalDate.now(), true, puesto.idPuesto())
+            new EmpleadoDTO("66664444", "Test3", "333", "test3@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto())
         );
 
         assertThrows(com.nexo.gestion.exceptions.ObjetoNoEncontradoException.class, () ->
@@ -767,7 +766,7 @@ public class PagoTest {
 
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("Recepcion"));
         EmpleadoDTO empleado = empleadoService.registrarEmpleado(
-                new EmpleadoDTO("50222333", "Recep", "111", "recep2@test.com", LocalDate.now(), true, puesto.idPuesto())
+                new EmpleadoDTO("50222333", "Recep", "111", "recep2@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto())
         );
 
         // 2. Primer pago: membresía activa
@@ -778,7 +777,7 @@ public class PagoTest {
 
         // 3. Forzar vencimiento en el pasado (simular que venció hace 5 días)
         SocioMembresia primera = socioMembresiaRepository.findBySocioDniOrderByFechaInicioAsc(socio.dni()).get(0);
-        LocalDate vencimientoAnterior = LocalDate.now().minusDays(5);
+        LocalDate vencimientoAnterior = CoberturaTemporal.hoy().minusDays(5);
         primera.setFechaInicio(vencimientoAnterior.minusDays(30));
         primera.setFechaHasta(vencimientoAnterior);
         socioMembresiaRepository.saveAndFlush(primera);
@@ -811,7 +810,7 @@ public class PagoTest {
 
         // 2. Registrar asistencia pendiente de hace 3 días
         java.time.LocalDateTime fechaAsistencia = java.time.LocalDateTime.now().minusDays(3).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        AsistenciaSocioId idAsistencia = new AsistenciaSocioId(socio.getDni(), fechaAsistencia);
+        AsistenciaSocioId idAsistencia = new AsistenciaSocioId(socio.getDni(), fechaAsistencia.atZone(CoberturaTemporal.ZONA_COMERCIAL).toInstant());
         Asistencia asistenciaPendiente = new Asistencia(socio, false);
         asistenciaPendiente.setIdAsistencia(idAsistencia);
         asistenciaRepository.saveAndFlush(asistenciaPendiente);
@@ -820,10 +819,10 @@ public class PagoTest {
         MembresiaDTO membresia = membresiaService.registrarMembresia(new MembresiaCreateDTO(30, new BigDecimal("50000"), "Plan Test Manual", 30, TipoMembresia.MUSCULACION));
         MedioPagoDTO medioPago = medioPagoService.registrarMedioPago(new MedioPagoDTO("MP_" + UUID.randomUUID().toString().substring(0, 8)));
         PuestoDTO puesto = puestoService.registrarPuesto(new PuestoDTO("CajaTest"));
-        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("60222333", "CajTest", "222", "caj@test.com", LocalDate.now(), true, puesto.idPuesto()));
+        EmpleadoDTO empleado = empleadoService.registrarEmpleado(new EmpleadoDTO("60222333", "CajTest", "222", "caj@test.com", CoberturaTemporal.hoy(), true, puesto.idPuesto()));
 
         // 4. Pago con fecha manual = hace 5 días (cubre la asistencia pendiente de hace 3)
-        LocalDate fechaManual = LocalDate.now().minusDays(5);
+        LocalDate fechaManual = CoberturaTemporal.hoy().minusDays(5);
         PagoCreateDTO pagoDTO = new PagoCreateDTO(
                 EstadoPago.PAGADO, socio.getDni(), medioPago.idMedioPago(), empleado.dni(),
                 List.of(new DetallePagoCreateDTO(1, new BigDecimal("50000"), null, socio.getDni(), membresia.idMembresia()))

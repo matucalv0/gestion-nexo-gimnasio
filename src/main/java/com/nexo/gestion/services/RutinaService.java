@@ -2,6 +2,7 @@ package com.nexo.gestion.services;
 
 import com.nexo.gestion.dto.*;
 import com.nexo.gestion.domain.CoberturaTemporal;
+import com.nexo.gestion.domain.RelojComercial;
 import com.nexo.gestion.entity.*;
 import com.nexo.gestion.exceptions.ObjetoDuplicadoException;
 import com.nexo.gestion.exceptions.ObjetoNoEncontradoException;
@@ -21,16 +22,19 @@ public class RutinaService {
     private final SocioRepository socioRepository;
     private final EjercicioRepository ejercicioRepository;
     private final SocioMembresiaRepository socioMembresiaRepository;
+    private final RelojComercial reloj;
 
     public RutinaService(RutinaRepository rutinaRepository, RutinaDetalleRepository rutinaDetalleRepository,
             EmpleadoRepository empleadoRepository, SocioRepository socioRepository,
-            EjercicioRepository ejercicioRepository, SocioMembresiaRepository socioMembresiaRepository) {
+            EjercicioRepository ejercicioRepository, SocioMembresiaRepository socioMembresiaRepository,
+            RelojComercial reloj) {
         this.rutinaRepository = rutinaRepository;
         this.rutinaDetalleRepository = rutinaDetalleRepository;
         this.empleadoRepository = empleadoRepository;
         this.socioRepository = socioRepository;
         this.ejercicioRepository = ejercicioRepository;
         this.socioMembresiaRepository = socioMembresiaRepository;
+        this.reloj = reloj;
 
     }
 
@@ -361,7 +365,7 @@ public class RutinaService {
             nuevaRutina.setDescripcion(plantilla.getDescripcion());
             nuevaRutina.setEmpleado(plantilla.getEmpleado());
             nuevaRutina.setSocio(socio);
-            nuevaRutina.setFecha(java.time.LocalDate.now());
+            nuevaRutina.setFecha(reloj.hoy());
             nuevaRutina.setIdPlantillaOrigen(idRutina); // Registrar plantilla origen
             nuevaRutina.setPersonalizada(false); // Inicialmente no está personalizada
 
@@ -398,7 +402,7 @@ public class RutinaService {
 
 
         java.util.List<Rutina> asignadas = rutinaRepository.findByNombreAndSocioIsNotNull(template.getNombre());
-        LocalDate hoy = CoberturaTemporal.hoy();
+        LocalDate hoy = reloj.hoy();
 
         return asignadas.stream()
                 .map(Rutina::getSocio)
@@ -473,7 +477,7 @@ public class RutinaService {
         nuevaPlantilla.setDescripcion(plantilla.getDescripcion());
         nuevaPlantilla.setEmpleado(empleado);
         nuevaPlantilla.setSocio(null); // Es plantilla
-        nuevaPlantilla.setFecha(java.time.LocalDate.now());
+        nuevaPlantilla.setFecha(reloj.hoy());
         nuevaPlantilla.setIdPlantillaOrigen(null); // Las plantillas no tienen origen
         nuevaPlantilla.setPersonalizada(false);
 

@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -27,20 +28,27 @@ public class DataInitializer implements ApplicationRunner {
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
     private final MedioPagoRepository medioPagoRepository;
+    private final boolean inicializacionHabilitada;
 
     public DataInitializer(UsuarioRepository usuarioRepository,
                           PasswordEncoder passwordEncoder,
-                          MedioPagoRepository medioPagoRepository) {
+                          MedioPagoRepository medioPagoRepository,
+                          @Value("${nexo.inicializacion.habilitada:false}") boolean inicializacionHabilitada) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
         this.medioPagoRepository = medioPagoRepository;
+        this.inicializacionHabilitada = inicializacionHabilitada;
     }
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
+        if (!inicializacionHabilitada) {
+            log.info("Inicialización de datos deshabilitada (nexo.inicializacion.habilitada=false).");
+            return;
+        }
         try {
-            //initializeAdminUser();
-            //initializePaymentMethods();
+            initializeAdminUser();
+            initializePaymentMethods();
             log.info("Inicialización de datos completada correctamente.");
         } catch (Exception e) {
             log.error("Error durante la inicialización de datos: {}", e.getMessage());
